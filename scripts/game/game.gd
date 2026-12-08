@@ -30,6 +30,7 @@ extends Node3D
 ##   --restart         with --autopilot: start a new run as soon as the results show (--bench also reports a tilted car)
 ##   --flow-at=S       start Flow Drive at S seconds (store screenshots)
 ##   --fps             show the FPS counter
+##   --safe-gfx=on|off safe graphics (what a crash switches on automatically)
 ##   --popup=SIZE      NEAR MISS text size: s m l xl
 ##   --census=S        at S seconds print draw calls per object group (performance work)
 ##   --memlog          with --bench: print memory every ~10 s (leak hunting)
@@ -154,10 +155,13 @@ func _ready() -> void:
 	_update_ui_scale()
 	get_tree().root.size_changed.connect(_update_ui_scale)
 	save.load_from_disk()
+	_check_last_drive()
 	if _args.has("steer"):  # harness: buttons | wheel | tilt (GYRO)
 		save.settings["controls"] = _args["steer"]
 	if _args.has("theme"):  # harness: light | dark
 		save.settings["theme"] = _args["theme"]
+	if _args.has("safe-gfx"):  # harness: on | off
+		save.settings["safe_gfx"] = _args["safe-gfx"]
 	if _args.has("popup"):  # harness: s | m | l | xl popup text size
 		save.settings["popup"] = _args["popup"]
 	if _args.has("fps"):  # harness: show the FPS counter
@@ -340,7 +344,8 @@ func _apply_settings() -> void:
 
 
 func _apply_quality() -> void:
-	var high: bool = save.settings.get("quality", "high") == "high"
+	var safe: bool = save.settings.get("safe_gfx", "off") == "on"
+	var high: bool = save.settings.get("quality", "high") == "high" and not safe
 	world.set_quality(high and not _shadows_cut)
 	get_viewport().scaling_3d_scale = (1.0 if high else 0.75) * _auto_scale
 	# Below native resolution, FSR upscales with edge-aware sharpening instead
@@ -352,6 +357,7 @@ func _apply_quality() -> void:
 	if _args.has("supersample"):  # store screenshots: render 3D at this multiple, sharper when upscaled
 		get_viewport().scaling_3d_scale = float(_args["supersample"])
 	cockpit.low_cost = not high or _shadows_cut or _auto_scale < 0.999
+	cockpit.side_mirror_live = not safe
 
 
 ## Watches the frame rate while driving. If over 3 s more than a quarter of
@@ -453,6 +459,7 @@ func _reset_player() -> void:
 
 func _enter_menu() -> void:
 	state = State.MENU
+	_mark_driving(false)
 	get_tree().paused = false
 	Engine.time_scale = 1.0
 	_clear_traffic()
@@ -491,6 +498,7 @@ func start_run(m := "endless", e := "day") -> void:
 	menu.visible = false
 	score = ScoreModel.new()
 	state = State.PLAYING
+	_mark_driving(true)
 	_show_car(save.selected_car, CarCatalog.paint_for(save.selected_car, save.paint_index(save.selected_car)),
 			save.rim_index(save.selected_car))
 	_reset_player()
@@ -519,6 +527,9 @@ func start_run(m := "endless", e := "day") -> void:
 	_no_motion_t = 0.0
 	camera.snap(player_root.position)
 	hud.show_playing()
+	if _safe_notice:
+		_safe_notice = false
+		hud.popup("SAFE GRAPHICS ON", "The game closed unexpectedly last time  ·  turn it off in Settings", Color.WHITE)
 	hud.set_timer(_time_left, _next_cp / 1000.0)
 	hud.set_bonus("")
 	audio.bike = player_view.is_bike
@@ -540,12 +551,48 @@ func _quit_to_menu() -> void:
 	_enter_menu()
 
 
+## Safe graphics: a marker file exists only while a run is actively being
+## driven. If the game starts and finds it, the last drive ended without the
+## game getting to clean up - it crashed (on phones usually the graphics
+## driver: e.g. Redmi Note 13 Pro / Adreno 710 on build 24). Then that device
+## switches to safe graphics: no sun shadows, lighter 3D, mirrors refresh
+## less, the wing mirror shows a slice of the rear view instead of its own
+## camera. The player can turn it off again in Settings.
+const DRIVE_MARKER := "user://driving.marker"
+var _safe_notice := false
+
+
+func _mark_driving(on: bool) -> void:
+	if on and _args.has("autopilot"):   # test drives end by timeout, not crashes
+		return
+	if on:
+		var f := FileAccess.open(DRIVE_MARKER, FileAccess.WRITE)
+		if f:
+			f.store_string(Time.get_datetime_string_from_system())
+	elif FileAccess.file_exists(DRIVE_MARKER):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(DRIVE_MARKER))
+
+
+func _check_last_drive() -> void:
+	if not FileAccess.file_exists(DRIVE_MARKER):
+		return
+	_mark_driving(false)
+	if _args.has("play"):   # harness runs are killed by timeouts, not crashes
+		return
+	if save.settings.get("safe_gfx", "off") != "on":
+		save.settings["safe_gfx"] = "on"
+		save.save_to_disk()
+		_safe_notice = true
+		print("previous drive ended unexpectedly: safe graphics on")
+
+
 func set_paused(on: bool) -> void:
 	if on and state != State.PLAYING:
 		return
 	if not on and state != State.PAUSED:
 		return
 	state = State.PAUSED if on else State.PLAYING
+	_mark_driving(not on)
 	_tilt.calibrate = not on  # re-centre tilt when play resumes
 	get_tree().paused = on
 	hud.show_pause(on)
@@ -557,8 +604,10 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		if state == State.PLAYING and not _args.has("no-autopause"):
 			set_paused(true)
+		_mark_driving(false)   # the phone may close a backgrounded app: not a crash
 		save.save_to_disk()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_mark_driving(false)
 		save.save_to_disk()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		# Android Back is an edge swipe, right where the steering wheel and
@@ -1414,6 +1463,7 @@ func _tumble(c: Dictionary, dt: float) -> void:
 
 
 func _finish_run(reason: String) -> void:
+	_mark_driving(false)
 	Engine.time_scale = 1.0
 	audio.duck_music(false)
 	player_view.set_body_visible(true)

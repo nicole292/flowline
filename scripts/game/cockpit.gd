@@ -46,6 +46,13 @@ var _screen_text: Label3D
 var _needle_v := [0.0, 0.0]
 ## Slow device (graphics lowered): the mirror refreshes every other frame.
 var low_cost := false
+## Safe graphics: the wing mirror shows a slice of the rear-view picture
+## instead of rendering its own camera.
+var side_mirror_live := true:
+	set(v):
+		side_mirror_live = v
+		_set_left_mirror_source()
+var _left_mirror_mat: StandardMaterial3D
 var _mirror_tick := 0
 
 
@@ -180,9 +187,8 @@ func _build_mirrors() -> void:
 		var left := box.get_center().x < 0.37
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED   # the oval is seen from its winding's back
 		if left:   # the driver's mirror: its own camera, flipped like glass
-			mat.albedo_texture = _side_vp.get_texture()
-			mat.uv1_scale = Vector3(-1, 1, 1)
-			mat.uv1_offset = Vector3(1, 0, 0)
+			_left_mirror_mat = mat
+			_set_left_mirror_source()
 		else:      # passenger side (rarely in view): a slice of the rear view
 			mat.uv1_scale = Vector3(-1.0 / 3.0, 1, 1)
 			mat.uv1_offset = Vector3(1.0 / 3.0, 0, 0)
@@ -293,6 +299,19 @@ func _needle_face() -> Basis:
 	return Basis(up.cross(n), up, n)
 
 
+func _set_left_mirror_source() -> void:
+	if _left_mirror_mat == null:
+		return
+	if side_mirror_live:
+		_left_mirror_mat.albedo_texture = _side_vp.get_texture()
+		_left_mirror_mat.uv1_scale = Vector3(-1, 1, 1)
+		_left_mirror_mat.uv1_offset = Vector3(1, 0, 0)
+	else:   # left third of the rear view, flipped
+		_left_mirror_mat.albedo_texture = _mirror_vp.get_texture()
+		_left_mirror_mat.uv1_scale = Vector3(-1.0 / 3.0, 1, 1)
+		_left_mirror_mat.uv1_offset = Vector3(1.0, 0, 0)
+
+
 func _to_cockpit(n: Node3D) -> Transform3D:
 	var xf := Transform3D.IDENTITY
 	var cur: Node = n
@@ -390,7 +409,7 @@ func update(steer: float, speed_frac := 0.0, rpm := 0.0, gear := 1, speed_text :
 			_mirror_tick += 1
 			var slot := _mirror_tick % (4 if low_cost else 2)
 			_mirror_vp.render_target_update_mode = SubViewport.UPDATE_ONCE if slot == 0 					else SubViewport.UPDATE_DISABLED
-			if _side_vp and not bike:
+			if _side_vp and not bike and side_mirror_live:
 				_side_vp.render_target_update_mode = SubViewport.UPDATE_ONCE if slot == 1 						else SubViewport.UPDATE_DISABLED
 	if bike:
 		_wheel.rotation.y = _wheel_angle

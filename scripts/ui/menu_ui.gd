@@ -866,6 +866,7 @@ func _build_settings() -> Control:
 		_restyle.call_deferred())  # deferred: this switch is freed by the rebuild
 	_setting_row(look, "Dark mode").add_child(sw)
 	_choice_row(look, "Graphics", "quality", [["HIGH", "high"], ["SAVER", "low"]])
+	_choice_row(look, "Safe graphics", "safe_gfx", [["OFF", "off"], ["ON", "on"]])
 	_choice_row(look, "Speed", "units", [["KM/H", "kmh"], ["MPH", "mph"]])
 	_choice_row(look, "Engine", "engine_sound", [["CLASSIC", "classic"], ["SPORT", "sport"], ["MUSCLE", "muscle"]])
 	_choice_row(look, "Popup text", "popup", [["S", "s"], ["M", "m"], ["L", "l"], ["XL", "xl"]])
