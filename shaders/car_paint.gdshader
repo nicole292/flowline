@@ -1,0 +1,41 @@
+// Car paint: lit base coat plus a cheap clear-coat reflection of a simple
+// sky / horizon / road world, strongest at glancing angles (Fresnel).
+// It looks the same on every renderer (Android OpenGL, iPhone Metal, PC
+// Vulkan), costs a few maths per pixel, and needs no reflection probes.
+// The reflected colours follow the time of day (HighwayWorld.apply_env)
+// and fade in tunnels (game.gd), through the car_* global uniforms.
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, specular_schlick_ggx;
+
+uniform vec4 paint : source_color = vec4(0.8, 0.8, 0.8, 1.0);
+uniform float metallic : hint_range(0.0, 1.0) = 0.35;
+uniform float roughness : hint_range(0.0, 1.0) = 0.28;
+uniform float fresnel_min : hint_range(0.0, 1.0) = 0.07;  // head-on reflection (glass: more)
+uniform float reflect_mul = 1.0;
+
+global uniform vec4 car_sky_top;
+global uniform vec4 car_sky_horizon;
+global uniform vec4 car_ground;
+global uniform float car_reflect;
+
+void fragment() {
+	ALBEDO = paint.rgb * COLOR.rgb;
+	METALLIC = metallic;
+	ROUGHNESS = roughness;
+
+	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 v = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
+	vec3 r = reflect(-v, n);
+	float h = r.y;
+	vec3 sky = mix(car_sky_horizon.rgb, car_sky_top.rgb, sqrt(clamp(h, 0.0, 1.0)));
+	vec3 road = mix(car_sky_horizon.rgb * 0.35, car_ground.rgb, smoothstep(0.0, 0.12, -h));
+	vec3 env = h > 0.0 ? sky : road;
+	// The bright band where the sky meets the land: the line that makes paint read as glossy.
+	env += car_sky_horizon.rgb * 0.5 * (1.0 - smoothstep(0.0, 0.035, abs(h - 0.02)));
+
+	float nv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float fresnel = fresnel_min + (1.0 - fresnel_min) * pow(1.0 - nv, 5.0);
+	// Darker paint shows its reflection more (as real clear coat does).
+	float lum = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
+	EMISSION = env * fresnel * car_reflect * reflect_mul * mix(1.0, 0.55, lum) * COLOR.r;
+}

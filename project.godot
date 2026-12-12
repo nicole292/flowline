@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="FLOWLINE"
-config/version="30"
+config/version="31"
 config/quit_on_go_back=false
 config/description="Endless highway traffic racer"
 run/main_scene="res://scenes/main.tscn"
@@ -49,3 +49,22 @@ anti_aliasing/quality/msaa_3d.android=0
 textures/default_filters/anisotropic_filtering_level=3
 lights_and_shadows/directional_shadow/size=2048
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
+
+[shader_globals]
+
+car_sky_top={
+"type": "color",
+"value": Color(0.3, 0.5, 0.9, 1)
+}
+car_sky_horizon={
+"type": "color",
+"value": Color(0.85, 0.88, 0.92, 1)
+}
+car_ground={
+"type": "color",
+"value": Color(0.06, 0.06, 0.07, 1)
+}
+car_reflect={
+"type": "float",
+"value": 0.6
+}

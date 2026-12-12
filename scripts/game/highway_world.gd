@@ -43,17 +43,20 @@ const ENVS := {
 		"sky_energy": 1.15, "sun_energy": 2.3, "sun_color": Color(1.0, 0.93, 0.82),
 		"fog": Color(0.84, 0.86, 0.88), "fog_density": 0.0010, "exposure": 1.18, "ambient": 1.35,
 		"trees": Color(0.92, 0.96, 0.86), "lamps": 0.0, "night": false,
-		"sat": 1.16, "contrast": 1.1, "bright": 1.0},
+		"sat": 1.16, "contrast": 1.1, "bright": 1.0,
+		"car_sky": [Color(0.28, 0.48, 0.9), Color(0.9, 0.92, 0.95), Color(0.07, 0.07, 0.08), 0.95]},
 	"sunset": {"name": "Golden Hour", "sky": "res://assets/env/sky_sunset.hdr", "u": 0.603, "v": 0.408,
 		"yaw": 25.0, "sky_energy": 1.15, "sun_energy": 2.1, "sun_color": Color(1.0, 0.72, 0.42),
 		"fog": Color(0.80, 0.70, 0.62), "fog_density": 0.0015, "exposure": 1.05, "ambient": 0.9,
 		"trees": Color(0.62, 0.58, 0.5), "lamps": 0.0, "night": false,
-		"sat": 1.22, "contrast": 1.12, "bright": 1.0},
+		"sat": 1.22, "contrast": 1.12, "bright": 1.0,
+		"car_sky": [Color(0.32, 0.42, 0.68), Color(1.0, 0.72, 0.45), Color(0.07, 0.06, 0.06), 1.0]},
 	"night": {"name": "Night", "sky": "res://assets/env/sky_night.hdr", "u": 0.599, "v": 0.404,
 		"yaw": 110.0, "sky_energy": 0.15, "sun_energy": 0.22, "sun_color": Color(0.62, 0.72, 1.0),
 		"fog": Color(0.035, 0.045, 0.07), "fog_density": 0.0045, "exposure": 1.35, "ambient": 1.1,
 		"trees": Color(0.07, 0.08, 0.1), "lamps": 1.0, "night": true,
-		"sat": 1.15, "contrast": 1.06, "bright": 1.0, "moon": Color(0.34, 0.42, 0.6)},
+		"sat": 1.15, "contrast": 1.06, "bright": 1.0, "moon": Color(0.34, 0.42, 0.6),
+		"car_sky": [Color(0.02, 0.03, 0.06), Color(0.2, 0.22, 0.3), Color(0.015, 0.015, 0.02), 1.1]},
 }
 
 const PLACES := ["Northgate", "Riverside", "Lakeview", "Ashford", "Kingsport", "Stonebridge",
@@ -64,6 +67,8 @@ var sun: DirectionalLight3D
 var environment: Environment
 ## Colour grade of the current time of day; the game adds Flow on top of it.
 var base_saturation := 1.05
+## How strongly car paint reflects the sky now (tunnels dim it, game.gd).
+var car_reflect := 0.65
 var shifted_total := 0.0
 var font: Font
 
@@ -652,6 +657,13 @@ func apply_env(name: String) -> void:
 	else:
 		environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	base_saturation = e["sat"]
+	# What car paint reflects (shaders/car_paint.gdshader).
+	var cs: Array = e["car_sky"]
+	RenderingServer.global_shader_parameter_set("car_sky_top", cs[0])
+	RenderingServer.global_shader_parameter_set("car_sky_horizon", cs[1])
+	RenderingServer.global_shader_parameter_set("car_ground", cs[2])
+	car_reflect = cs[3]
+	RenderingServer.global_shader_parameter_set("car_reflect", car_reflect)
 	environment.adjustment_saturation = base_saturation
 	environment.adjustment_contrast = e["contrast"]
 	environment.adjustment_brightness = e["bright"]

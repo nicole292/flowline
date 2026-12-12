@@ -25,7 +25,8 @@ var _model: Node3D
 var _body: Node3D
 var _body_base := Transform3D.IDENTITY
 var _wheels: Array[Dictionary] = []   # {node, base, steer, sign}
-var _paint: StandardMaterial3D
+var _paint: ShaderMaterial
+const PAINT_SHADER := preload("res://shaders/car_paint.gdshader")
 var _rim: StandardMaterial3D
 var _lights: Array[SpotLight3D] = []
 ## Player car: its headlights and brake glow always exist and are only
@@ -53,13 +54,19 @@ var _blink_clock := 0.0
 static func shared_material(key: String) -> Material:
 	if _shared.has(key):
 		return _shared[key]
+	if key == "Glass":
+		# Tinted glass mirroring the sky, through the paint shader.
+		var g := ShaderMaterial.new()
+		g.shader = PAINT_SHADER
+		g.set_shader_parameter("paint", Color(0.02, 0.025, 0.03))
+		g.set_shader_parameter("metallic", 0.1)
+		g.set_shader_parameter("roughness", 0.06)
+		g.set_shader_parameter("fresnel_min", 0.18)
+		g.set_shader_parameter("reflect_mul", 1.2)
+		_shared[key] = g
+		return g
 	var m := StandardMaterial3D.new()
 	match key:
-		"Glass":
-			m.albedo_color = Color(0.012, 0.016, 0.02)
-			m.metallic = 0.15
-			m.roughness = 0.02
-			m.metallic_specular = 1.0
 		"Trim":
 			m.albedo_color = Color(0.025, 0.025, 0.028)
 			m.roughness = 0.55
@@ -171,13 +178,8 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		_plates.clear()
 	_model = load_scene(id).instantiate()
 	add_child(_model)
-	_paint = StandardMaterial3D.new()
-	_paint.vertex_color_use_as_albedo = true
-	_paint.metallic = 0.55
-	_paint.roughness = 0.22
-	_paint.clearcoat_enabled = true
-	_paint.clearcoat = 1.0
-	_paint.clearcoat_roughness = 0.08
+	_paint = ShaderMaterial.new()
+	_paint.shader = PAINT_SHADER
 	set_paint(paint)
 	_rim = (shared_material("Rim") as StandardMaterial3D).duplicate()
 	_apply_materials(_model)
@@ -269,7 +271,7 @@ func paint_material() -> Material:
 
 
 func set_paint(c: Color) -> void:
-	_paint.albedo_color = c
+	_paint.set_shader_parameter("paint", c)
 
 
 func set_rim(index: int) -> void:

@@ -83,6 +83,7 @@ var _menu_drag := 0.0
 var _flash: ColorRect
 var _fx: ColorRect
 var _fx_flow := 0.0
+var _paint_refl := -1.0
 var _fx_time := 0.0
 var _scraping := false
 var _loaded_car := ""
@@ -1122,6 +1123,11 @@ func _drive(dt: float) -> void:
 					Color(1, 0.4, 0.3))
 	player_z -= model.speed * dt
 	model.x -= world.curve.curvature(world.u_of(player_z)) * model.speed * model.speed * CURVE_PUSH * dt
+	# Paint stops mirroring the sky inside tunnels.
+	var refl := world.car_reflect * (1.0 - 0.75 * world.tunnel_t)
+	if absf(refl - _paint_refl) > 0.01:
+		_paint_refl = refl
+		RenderingServer.global_shader_parameter_set("car_reflect", refl)
 	# Lights on at night and in tunnels.
 	var lights := world.is_night or world.tunnel_t > 0.2
 	if lights != _lights_on:
