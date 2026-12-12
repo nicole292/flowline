@@ -84,6 +84,7 @@ var _flash: ColorRect
 var _fx: ColorRect
 var _fx_flow := 0.0
 var _paint_refl := -1.0
+var _showroom: MeshInstance3D
 var _fx_time := 0.0
 var _scraping := false
 var _loaded_car := ""
@@ -193,6 +194,17 @@ func _ready() -> void:
 	player_view.brake_glow = true
 	player_view.persistent_lights = true
 	player_root.add_child(player_view)
+	# Showroom turntable under the car on the home and garage screens.
+	_showroom = MeshInstance3D.new()
+	var disc := PlaneMesh.new()
+	disc.size = Vector2(6.8, 6.8)
+	_showroom.mesh = disc
+	var sm := ShaderMaterial.new()
+	sm.shader = preload("res://shaders/showroom.gdshader")
+	_showroom.material_override = sm
+	_showroom.position.y = 0.015
+	_showroom.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	player_root.add_child(_showroom)
 	_show_car(save.selected_car, CarCatalog.paint_for(save.selected_car, save.paint_index(save.selected_car)),
 			save.rim_index(save.selected_car))
 
@@ -437,6 +449,11 @@ func _show_car(id: String, paint: Color, rim: int) -> void:
 	player_view.set_paint(paint)
 	player_view.set_rim(rim)
 	player_view.set_plate(save.plate)
+	# Bikes are shown closer (_menu_camera): a smaller turntable.
+	var ts := 0.72 if player_view.is_bike else 1.0
+	_showroom.scale = Vector3(ts, 1.0, ts)
+	(_showroom.material_override as ShaderMaterial).set_shader_parameter("car_size",
+			Vector2(player_view.width, player_view.length) / ts)
 
 
 # ------------------------------------------------------------------ states
@@ -478,6 +495,7 @@ func _enter_menu() -> void:
 	_show_car(save.selected_car, CarCatalog.paint_for(save.selected_car, save.paint_index(save.selected_car)),
 			save.rim_index(save.selected_car))
 	player_view.set_parked(true)
+	_showroom.visible = true
 	menu.visible = true
 	menu.show_screen("home")
 
@@ -497,6 +515,7 @@ func start_run(m := "endless", e := "day") -> void:
 	_clear_traffic()
 	_set_env(e)
 	menu.visible = false
+	_showroom.visible = false
 	score = ScoreModel.new()
 	state = State.PLAYING
 	_mark_driving(true)
@@ -662,7 +681,7 @@ func _on_spawn(a: TrafficSim.Agent) -> void:
 	else:
 		v = pool.pop_back()
 		v.visible = true
-	v.set_paint(_next_paint())
+	_paint_traffic(v)
 	v.position = Vector3(a.x, 0, a.z)
 	v.rotation = Vector3(0, PI if a.dir > 0 else 0.0, 0)
 	_views[a.id] = v
@@ -670,6 +689,12 @@ func _on_spawn(a: TrafficSim.Agent) -> void:
 
 
 ## Traffic colour, never one of the last three handed out.
+## A traffic colour plus a finish: some solid, some metallic.
+func _paint_traffic(v: CarVisual) -> void:
+	v.set_paint(_next_paint())
+	v.set_finish(randf_range(0.1, 0.6), randf_range(0.2, 0.4))  # not sim.rng: keeps seeded traffic the same
+
+
 func _next_paint() -> Color:
 	var c := CarCatalog.random_paint(sim.rng, _recent_paints)
 	_recent_paints.append(c)
@@ -686,7 +711,7 @@ func _spawn_wreck_view(a: TrafficSim.Agent) -> void:
 	add_child(v)
 	v.setup(id if a.police else WRECK_MODELS.get(id, id), Color(0.92, 0.92, 0.93), true)
 	if not a.police:
-		v.set_paint(_next_paint())
+		_paint_traffic(v)
 	# Police cars glow (lamps, light bar) but cast no headlight beams: three
 	# new spot lights per patrol car at night made OpenGL stall on first sight.
 	v.set_headlights(false)
@@ -866,7 +891,7 @@ func _update_oncoming(dt: float) -> void:
 		else:
 			v = pool.pop_back()
 			v.visible = true
-		v.set_paint(_next_paint())
+		_paint_traffic(v)
 		var x := HighwayWorld.OPP_CENTER + (lane - 1.5) * HighwayWorld.LANE_W
 		v.position = Vector3(x, 0, z)
 		v.rotation = Vector3(0, PI, 0)

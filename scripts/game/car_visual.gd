@@ -274,6 +274,12 @@ func set_paint(c: Color) -> void:
 	_paint.set_shader_parameter("paint", c)
 
 
+## Solid (low metallic, a bit rougher) to metallic paint.
+func set_finish(metal: float, rough: float) -> void:
+	_paint.set_shader_parameter("metallic", metal)
+	_paint.set_shader_parameter("roughness", rough)
+
+
 func set_rim(index: int) -> void:
 	var r: Array = CarCatalog.RIMS[clampi(index, 0, CarCatalog.RIMS.size() - 1)]
 	_rim.albedo_color = r[1]

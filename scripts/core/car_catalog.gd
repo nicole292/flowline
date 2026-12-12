@@ -85,21 +85,25 @@ const TRAFFIC := [
 	{"id": "kestrel", "length": 4.06, "width": 1.82, "weight": 0.3, "speed_mul": 1.05},
 ]
 
-## Traffic paint: bright, cheerful colours (playtest: grey cars all looked
-## the same and vanished in the haze), with a few whites and blacks.
+## Traffic paint: real car colours, still mostly bright so traffic stands
+## out from the road (playtest: all-grey cars vanished in the haze). Deeper
+## shades (navy, burgundy, racing green) read well now that paint is glossy.
 const TRAFFIC_PAINTS := [
-	[Color(1.0, 0.76, 0.04), 1.2],   # racing yellow
-	[Color(1.0, 0.40, 0.04), 1.2],   # orange
-	[Color(0.86, 0.06, 0.05), 1.2],  # red
-	[Color(0.95, 0.16, 0.52), 0.9],  # hot pink
-	[Color(0.48, 0.16, 0.80), 0.9],  # purple
-	[Color(0.06, 0.36, 0.98), 1.2],  # electric blue
-	[Color(0.30, 0.66, 0.98), 0.9],  # sky blue
-	[Color(0.0, 0.68, 0.62), 0.9],   # teal
-	[Color(0.42, 0.86, 0.12), 1.0],  # lime
-	[Color(0.55, 0.92, 0.72), 0.6],  # mint
-	[Color(0.92, 0.92, 0.90), 1.0],  # white
-	[Color(0.05, 0.05, 0.055), 0.5], # black
+	[Color(0.98, 0.72, 0.06), 1.0],  # racing yellow
+	[Color(0.98, 0.38, 0.05), 1.0],  # orange
+	[Color(0.78, 0.04, 0.04), 1.2],  # candy red
+	[Color(0.38, 0.03, 0.06), 0.6],  # burgundy
+	[Color(0.90, 0.14, 0.48), 0.4],  # magenta
+	[Color(0.36, 0.12, 0.62), 0.6],  # purple
+	[Color(0.05, 0.30, 0.90), 1.0],  # electric blue
+	[Color(0.04, 0.08, 0.25), 0.7],  # navy
+	[Color(0.30, 0.60, 0.92), 0.6],  # sky blue
+	[Color(0.0, 0.55, 0.52), 0.7],   # teal
+	[Color(0.04, 0.26, 0.14), 0.6],  # racing green
+	[Color(0.45, 0.80, 0.10), 0.5],  # lime
+	[Color(0.62, 0.64, 0.67), 0.7],  # silver
+	[Color(0.93, 0.93, 0.91), 1.0],  # pearl white
+	[Color(0.03, 0.03, 0.035), 0.6], # black
 ]
 
 

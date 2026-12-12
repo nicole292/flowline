@@ -802,6 +802,33 @@ def build_details(sp, body, mats):
     xs = [lerp(-0.76 * hf, 0.76 * hf, i / 22) for i in range(23)]
     ribbon(mb, surf, xs, zb_f + 0.08, 0.09, True, "Trim", out=0.006)
 
+    # --- badges: a small chrome emblem with a red centre, front and back ---
+    if not sp["box"]:
+        gm = (zb_f + belt_f) / 2 - 0.01
+        badges = [(True, gm + 0.11)]
+        z_lo, z_hi = zb_r + 0.34, belt_r - 0.13   # between the plate and the tail lights
+        if z_hi - z_lo > 0.06:
+            badges.append((False, (z_lo + z_hi) / 2))
+        for front, z in badges:
+            y = surf.y_extent(0.0, z, front)
+            if y is None:
+                continue
+            sg = 1 if front else -1
+            mb.box((0, y + sg * 0.004, z), (0.11, 0.012, 0.042), "Chrome")
+            mb.box((0, y + sg * 0.009, z), (0.07, 0.006, 0.022), "Caliper")
+
+    # --- fender vents behind the front wheels (sports cars) ---
+    if sp["kit"] and not sp["side_intake"]:
+        fy = sp["wb"] / 2 + sp["wb_shift"] - sp["wr"] - 0.16
+        fz = sp["wr"] + 0.14
+        for s in (-1, 1):
+            x = surf.x_extent(fy, fz, s)
+            if x is None:
+                continue
+            mb.box((x + s * 0.002, fy, fz), (0.012, 0.24, 0.11), "Trim")
+            for k in (-1, 0, 1):
+                mb.box((x + s * 0.008, fy + 0.01 * k, fz + k * 0.032), (0.012, 0.2, 0.012), "Gloss")
+
     # --- body kit ---
     build_kit(sp, surf, mb, hr, hf, zb_r, zb_f)
 
