@@ -5,6 +5,9 @@ extends Node
 ## horn and a quiet looping background track.
 ## Uses three buses (Music, Sfx, Engine) so settings can scale each one.
 
+## The exhaust banged (1.0) or crackled (~0.45): CarVisual shows a flame.
+signal exhaust_pop(strength: float)
+
 const GEARS := [0.0, 0.17, 0.31, 0.46, 0.62, 0.80, 1.01]
 
 var _engine_low: AudioStreamPlayer
@@ -317,6 +320,7 @@ func _mix_real(dt: float, throttle: float, muscle: bool) -> void:
 
 ## A small, quiet pop for the off-throttle burble (separate from the big bang).
 func _crackle() -> void:
+	exhaust_pop.emit(0.45)
 	_pops.stream = _stream(POP_SOUNDS[1 + randi() % 3])
 	_pops.pitch_scale = randf_range(1.0, 1.3)
 	_pops.volume_db = randf_range(-20.0, -14.0)
@@ -327,6 +331,7 @@ func _pop() -> void:
 	if _pop_cool > 0.0:
 		return
 	_pop_cool = 1.2
+	exhaust_pop.emit(1.0)
 	_pops.stream = _stream(POP_SOUNDS[randi() % POP_SOUNDS.size()])
 	_pops.pitch_scale = randf_range(0.9, 1.12)
 	_pops.volume_db = randf_range(-12.0, -8.0)

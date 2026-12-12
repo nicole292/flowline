@@ -35,6 +35,7 @@ extends Node3D
 ##   --census=S        at S seconds print draw calls per object group (performance work)
 ##   --memlog          with --bench: print memory every ~10 s (leak hunting)
 ##   --pause-at=S      open the pause menu at S seconds (screenshots)
+##   --pop-at=S        show the exhaust flame from S seconds on (screenshots)
 ##   --skin=TONE       hand skin tone in the cockpit view (light medium tan brown dark)
 
 enum State { MENU, PLAYING, PAUSED, CRASHING, RESULTS }
@@ -225,6 +226,7 @@ func _ready() -> void:
 
 	audio = AudioDirector.new()
 	add_child(audio)
+	audio.exhaust_pop.connect(func(k: float): player_view.exhaust_pop(k))
 	crash_fx = CrashFx.new()
 	add_child(crash_fx)
 
@@ -1631,6 +1633,8 @@ func _dev_harness(dt: float) -> void:
 		if _args.has("shot-prefix"):  # the run clock stops while paused: shoot on a real timer
 			get_tree().create_timer(0.6, true).timeout.connect(
 					func(): _screenshot("%s_pause.png" % _args["shot-prefix"]))
+	if state == State.PLAYING and _args.has("pop-at") and _run_time >= float(_args["pop-at"]):
+		player_view.exhaust_pop(1.0)   # harness: hold the exhaust flame on from S seconds
 	if state == State.PLAYING and _args.has("flow-at") and _run_time >= float(_args["flow-at"]):
 		_args.erase("flow-at")
 		score.flow = 1.0

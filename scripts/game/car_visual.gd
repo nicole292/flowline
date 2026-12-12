@@ -27,6 +27,9 @@ var _body_base := Transform3D.IDENTITY
 var _wheels: Array[Dictionary] = []   # {node, base, steer, sign}
 var _paint: ShaderMaterial
 const PAINT_SHADER := preload("res://shaders/car_paint.gdshader")
+const FLAME_SHADER := preload("res://shaders/exhaust_flame.gdshader")
+var _flames: Array[ShaderMaterial] = []
+var _flame_k := 0.0
 var _rim: StandardMaterial3D
 var _lights: Array[SpotLight3D] = []
 ## Player car: its headlights and brake glow always exist and are only
@@ -208,6 +211,7 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 				"sign": 1.0 if w.position.x < 0.0 else -1.0})
 	_add_shadow()
 	_optimise_parts()
+	_add_flames()
 	if with_blinkers:
 		_add_blinkers(aabb)
 	if _siren:
@@ -215,6 +219,39 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		_siren = null
 	if id == "t_police":
 		_dress_police(aabb)
+
+
+## Exhaust flames (player car): crossed quads at each pipe, lit by
+## exhaust_pop() and fading out in animate().
+func _add_flames() -> void:
+	_flames.clear()
+	_flame_k = 0.0
+	if not persistent_lights:   # the player's car only
+		return
+	var k := 0
+	for mi in _model.find_children("Exhaust*", "MeshInstance3D", true, false):
+		var box: AABB = _relative_xform(mi) * (mi as MeshInstance3D).get_aabb()
+		var tip := Vector3(box.get_center().x, box.get_center().y, box.end.z)
+		var m := ShaderMaterial.new()
+		m.shader = FLAME_SHADER
+		m.set_shader_parameter("seed", float(k))
+		_flames.append(m)
+		k += 1
+		for roll in [0.0, PI / 2]:
+			var q := MeshInstance3D.new()
+			var mesh := QuadMesh.new()
+			mesh.size = Vector2(0.26, 0.62)
+			q.mesh = mesh
+			q.material_override = m
+			q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# The quad's top edge (UV.y 0) at the pipe, the tip further back (+Z).
+			q.transform = Transform3D(Basis(Vector3.BACK, roll) * Basis(Vector3.RIGHT, -PI / 2), tip + Vector3(0, 0, 0.3))
+			_model.add_child(q)
+
+
+## A pop (1.0) or a crackle (~0.4) from the exhaust.
+func exhaust_pop(strength: float) -> void:
+	_flame_k = maxf(_flame_k, strength)
 
 
 ## Patrol car: POLICE on both doors and a light that washes the road in
@@ -576,6 +613,10 @@ func animate(dt: float, speed: float, steer: float, roll: float, pitch: float) -
 		_head_k = move_toward(_head_k, _head_target, dt * 4.0)
 		_apply_headlights()
 	_spin = fmod(_spin + speed * dt / wheel_radius, TAU)
+	if not _flames.is_empty() and _flame_k > 0.0:
+		_flame_k = maxf(0.0, _flame_k - dt * 9.0)
+		for m in _flames:
+			m.set_shader_parameter("flame", _flame_k)
 	for w in _wheels:
 		var base: Transform3D = w["base"]
 		var yaw := steer if w["steer"] else 0.0
