@@ -1215,7 +1215,7 @@ func _update_fx(dt: float) -> void:
 	m.set_shader_parameter("speed", sf)
 	m.set_shader_parameter("flow", _fx_flow)
 	m.set_shader_parameter("time_s", _fx_time)
-	world.environment.adjustment_saturation = 1.05 + 0.2 * _fx_flow
+	world.environment.adjustment_saturation = world.base_saturation + 0.15 * _fx_flow
 
 
 func _vibrate(ms: int) -> void:

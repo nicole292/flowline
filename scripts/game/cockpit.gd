@@ -350,8 +350,45 @@ func _paint(n: Node, paint: Material) -> void:
 				mi.set_surface_override_material(i, _glass_back())
 			elif src and src.resource_name == "Skin":
 				mi.set_surface_override_material(i, _skin)
+			elif src and _grain_mats().has(src.resource_name):
+				mi.set_surface_override_material(i, _grain_mats()[src.resource_name])
 	for c in n.get_children():
 		_paint(c, paint)
+
+
+## Interior surfaces with a fine grain (soft-touch dash, leather, cloth
+## roof) instead of flat grey plastic. One small noise normal map, mapped
+## in world-free triplanar so the Blender meshes need no UVs.
+static var _grain: Dictionary = {}
+static func _grain_mats() -> Dictionary:
+	if not _grain.is_empty():
+		return _grain
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_CELLULAR
+	noise.frequency = 0.09
+	var tex := NoiseTexture2D.new()
+	tex.width = 128
+	tex.height = 128
+	tex.seamless = true
+	tex.as_normal_map = true
+	tex.bump_strength = 3.0
+	tex.noise = noise
+	for spec in [["Dash", Color(0.045, 0.045, 0.05), 0.68, 0.35, 9.0],
+			["Leather", Color(0.06, 0.042, 0.034), 0.5, 0.55, 14.0],
+			["Headliner", Color(0.11, 0.105, 0.1), 0.95, 0.25, 22.0]]:
+		var m := StandardMaterial3D.new()
+		m.resource_name = spec[0]
+		m.albedo_color = spec[1]
+		m.roughness = spec[2]
+		m.normal_enabled = true
+		m.normal_texture = tex
+		m.normal_scale = spec[3]
+		m.uv1_triplanar = true
+		m.uv1_world_triplanar = false
+		m.uv1_scale = Vector3.ONE * spec[4]
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		_grain[spec[0]] = m
+	return _grain
 
 
 static var _glass_back_mat: StandardMaterial3D

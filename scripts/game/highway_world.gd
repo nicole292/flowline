@@ -42,15 +42,18 @@ const ENVS := {
 	"day": {"name": "Daytime", "sky": "res://assets/env/sky.hdr", "u": 0.595, "v": 0.232, "yaw": 150.0,
 		"sky_energy": 1.15, "sun_energy": 2.3, "sun_color": Color(1.0, 0.93, 0.82),
 		"fog": Color(0.84, 0.86, 0.88), "fog_density": 0.0010, "exposure": 1.18, "ambient": 1.35,
-		"trees": Color(0.92, 0.96, 0.86), "lamps": 0.0, "night": false},
+		"trees": Color(0.92, 0.96, 0.86), "lamps": 0.0, "night": false,
+		"sat": 1.16, "contrast": 1.1, "bright": 1.0},
 	"sunset": {"name": "Golden Hour", "sky": "res://assets/env/sky_sunset.hdr", "u": 0.603, "v": 0.408,
 		"yaw": 25.0, "sky_energy": 1.15, "sun_energy": 2.1, "sun_color": Color(1.0, 0.72, 0.42),
 		"fog": Color(0.80, 0.70, 0.62), "fog_density": 0.0015, "exposure": 1.05, "ambient": 0.9,
-		"trees": Color(0.62, 0.58, 0.5), "lamps": 0.0, "night": false},
+		"trees": Color(0.62, 0.58, 0.5), "lamps": 0.0, "night": false,
+		"sat": 1.22, "contrast": 1.12, "bright": 1.0},
 	"night": {"name": "Night", "sky": "res://assets/env/sky_night.hdr", "u": 0.599, "v": 0.404,
-		"yaw": 110.0, "sky_energy": 0.09, "sun_energy": 0.22, "sun_color": Color(0.62, 0.72, 1.0),
+		"yaw": 110.0, "sky_energy": 0.15, "sun_energy": 0.22, "sun_color": Color(0.62, 0.72, 1.0),
 		"fog": Color(0.035, 0.045, 0.07), "fog_density": 0.0045, "exposure": 1.35, "ambient": 1.1,
-		"trees": Color(0.07, 0.08, 0.1), "lamps": 1.0, "night": true},
+		"trees": Color(0.07, 0.08, 0.1), "lamps": 1.0, "night": true,
+		"sat": 1.15, "contrast": 1.06, "bright": 1.0, "moon": Color(0.34, 0.42, 0.6)},
 }
 
 const PLACES := ["Northgate", "Riverside", "Lakeview", "Ashford", "Kingsport", "Stonebridge",
@@ -59,6 +62,8 @@ const PLACES := ["Northgate", "Riverside", "Lakeview", "Ashford", "Kingsport", "
 var noise_tex: NoiseTexture2D
 var sun: DirectionalLight3D
 var environment: Environment
+## Colour grade of the current time of day; the game adds Flow on top of it.
+var base_saturation := 1.05
 var shifted_total := 0.0
 var font: Font
 
@@ -639,6 +644,17 @@ func apply_env(name: String) -> void:
 	environment.fog_density = e["fog_density"]
 	environment.tonemap_exposure = e["exposure"]
 	environment.ambient_light_energy = e["ambient"]
+	# Night: a cool moonlight fill so cars, rails and trees keep their shape
+	# instead of going black. Day: light comes from the sky photo.
+	if e.has("moon"):
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		environment.ambient_light_color = e["moon"]
+	else:
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	base_saturation = e["sat"]
+	environment.adjustment_saturation = base_saturation
+	environment.adjustment_contrast = e["contrast"]
+	environment.adjustment_brightness = e["bright"]
 	environment.glow_hdr_threshold = 0.9 if is_night else 1.4
 	environment.glow_intensity = 0.8 if is_night else 0.45
 	var to_sun := Basis.from_euler(environment.sky_rotation) * sky_dir(e["u"], e["v"])
