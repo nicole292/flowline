@@ -593,6 +593,10 @@ func _apply_materials(n: Node) -> void:
 						_paint.set_shader_parameter("textured", true)
 						_paint.set_shader_parameter("base_tex", (src as BaseMaterial3D).albedo_texture)
 						_paint.set_shader_parameter("mask_tex", load("res://assets/vehicles/%s_mask.png" % _model_id))
+						var nmap := "res://assets/vehicles/%s_normal.png" % _model_id
+						if ResourceLoader.exists(nmap):   # surface detail (player cars)
+							_paint.set_shader_parameter("normal_tex", load(nmap))
+							_paint.set_shader_parameter("has_normal_tex", true)
 						_paint.set_shader_parameter("tail_glow", 0.6)
 						_paint.set_shader_parameter("head_glow", 0.8)
 					mi.set_surface_override_material(i, _paint)

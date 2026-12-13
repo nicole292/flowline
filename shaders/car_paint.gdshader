@@ -37,6 +37,10 @@ uniform float tail_glow = 0.6;
 uniform float head_glow = 1.0;
 // the patrol car: its painted panels keep the model's own livery (gloss only)
 uniform bool keep_texture = false;
+// fine surface detail baked from the source model: panel gaps, creases, vents, handles
+uniform bool has_normal_tex = false;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap;
+uniform float normal_strength = 1.0;
 
 global uniform vec4 car_sky_top;
 global uniform vec4 car_sky_horizon;
@@ -67,9 +71,16 @@ void fragment() {
 	float refl = reflect_mul;
 	vec3 lamp = vec3(0.0);
 	if (textured) {
+		if (has_normal_tex) {   // (z rebuilt: normal maps may be stored as two channels)
+			vec2 nxy = (texture(normal_tex, UV).rg * 2.0 - 1.0) * normal_strength;
+			vec3 nm = vec3(nxy, sqrt(max(0.0, 1.0 - dot(nxy, nxy))));
+			NORMAL = normalize(TANGENT * nm.x + BINORMAL * nm.y + NORMAL * nm.z);
+		}
 		vec3 tx = texture(base_tex, UV).rgb;
 		vec4 m = texture(mask_tex, UV);
-		vec3 painted = keep_texture ? tx : base * mix(1.0, tx.g * 2.0, 0.35);
+		// (shut lines are baked very dark: below the normal shade range they darken fully)
+		float seam = keep_texture ? 1.0 : mix(1.0, clamp(tx.g * 2.5, 0.0, 1.0), m.r);
+		vec3 painted = keep_texture ? tx : base * mix(1.0, tx.g * 2.0, 0.35) * seam;
 		float lum_t = dot(tx, vec3(0.3, 0.59, 0.11));
 		vec3 alb = mix(tx, painted, m.r);
 		alb = mix(alb, vec3(0.02, 0.025, 0.03), m.g);
@@ -81,7 +92,7 @@ void fragment() {
 		METALLIC = mix(mix(mix(0.15, METALLIC, m.r), 0.1, m.g), rim_metallic, m.b);
 		ROUGHNESS = mix(mix(mix(0.55, ROUGHNESS, m.r), 0.06, m.g), rim_roughness, m.b);
 		f_min = mix(mix(0.03, fresnel_min, m.r), 0.08, m.g);
-		refl = mix(mix(0.35, reflect_mul, m.r), 0.85, m.g);
+		refl = mix(mix(0.35, reflect_mul, m.r), 0.85, m.g) * seam;
 		lamp = mix(tx * m.a * head_glow, vec3(1.0, 0.06, 0.03) * (0.4 + lum_t) * m.a * tail_glow,
 				smoothstep(0.4, 0.8, car_pos.z));
 	}
@@ -102,7 +113,8 @@ void fragment() {
 	vec3 road = mix(car_sky_horizon.rgb * 0.35, car_ground.rgb, smoothstep(0.0, 0.12, -h));
 	// Textured (generated) bodies are never perfectly fair: a hard horizon line zigzags
 	// across their panels like smudges, so theirs is a soft gradient.
-	float soft = textured ? 0.14 : 0.0;
+	// (rebuilt hulls with a detail map are fair: they keep a crisper horizon)
+	float soft = textured ? (has_normal_tex ? 0.07 : 0.14) : 0.0;
 	vec3 env = textured ? mix(road, sky, smoothstep(-soft, soft, h)) : (h > 0.0 ? sky : road);
 	// The bright band where the sky meets the land: the line that makes paint read as glossy.
 	env += car_sky_horizon.rgb * (textured ? 0.3 : 0.5) * (1.0 - smoothstep(0.0, 0.035 + soft, abs(h - 0.02)));

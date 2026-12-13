@@ -50,7 +50,7 @@ CARS = {
                   pipes=[-0.08, 0.08], tail_band=(0.72, 0.95)),
     "halcyon": dict(wheel="mesh", src="grand-tourer-coupe.glb", L=4.76, glass_zone=[(0.18, 0.67, 0.99), (0.04, 0.2, 0.97, 0.52)], W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6], tail="bar", plate_z=0.6),
     "solstice": dict(src="purple-sports-car.glb", L=4.56, W=2.22, spokes=10, pipes=[-0.5, 0.5]),
-    "vortex": dict(src="green-sports-car.glb", L=4.72, W=2.28, spokes=6, twin_spokes=True, pipes=[-0.1, 0.1]),
+    "vortex": dict(detail_min=(0.11, 0.24), glass_zone=(0.3, 0.74, 0.97), src="green-sports-car.glb", L=4.72, W=2.28, spokes=6, twin_spokes=True, pipes=[-0.1, 0.1]),
     "zenith": dict(src="blue-sports-car.glb", L=4.92, glass_zone=(0.33, 0.73, 1.05), W=2.26, paint=(0.21, 0.28, 0.54), spokes=10, pipes=[]),
 }
 
@@ -1269,7 +1269,8 @@ def bake_from(src, dst, size=2048):
     dst.data.materials.append(tm)
     sm = src.data.materials[0]
     nt = sm.node_tree
-    tex = [nd for nd in nt.nodes if nd.type == "TEX_IMAGE" and nd.image][0]
+    bimg = base_image(sm)
+    tex = [nd for nd in nt.nodes if nd.type == "TEX_IMAGE" and nd.image == bimg][0]
     em = nt.nodes.new("ShaderNodeEmission")
     nt.links.new(tex.outputs["Color"], em.inputs["Color"])
     out = [nd for nd in nt.nodes if nd.type == "OUTPUT_MATERIAL"][0]
@@ -1284,6 +1285,89 @@ def bake_from(src, dst, size=2048):
     bpy.ops.object.bake(type="EMIT", use_selected_to_active=True, cage_extrusion=0.04,
                         max_ray_distance=0.3, margin=12)
     return img
+
+
+def bake_normals(name, src, dst, glass, size=2048, cfg=None, base=None, paint=None):
+    """The original model's surface detail (panel gaps, creases, vents, handles)
+    as a tangent-space normal map on the clean hull: assets/vehicles/<id>_normal.png.
+    High-passed, so the generated model's broad lumps stay out (only fine detail),
+    and calmer on the glass."""
+    sm = src.data.materials[0]
+    nt = sm.node_tree
+    bsdf = [nd for nd in nt.nodes if nd.type == "BSDF_PRINCIPLED"][0]
+    out = [nd for nd in nt.nodes if nd.type == "OUTPUT_MATERIAL"][0]
+    nt.links.new(bsdf.outputs[0], out.inputs["Surface"])   # (bake_from left an emission there)
+    img = bpy.data.images.new(name + "_nbake", size, size, alpha=False, float_buffer=True)
+    img.colorspace_settings.name = "Non-Color"
+    tm = bpy.data.materials.new("NormalTarget")
+    tm.use_nodes = True
+    tn = tm.node_tree.nodes.new("ShaderNodeTexImage")
+    tn.image = img
+    tm.node_tree.nodes.active = tn
+    keep = list(dst.data.materials)
+    dst.data.materials.clear()
+    dst.data.materials.append(tm)
+    bpy.ops.object.select_all(action="DESELECT")
+    src.hide_set(False)
+    src.select_set(True)
+    dst.select_set(True)
+    bpy.context.view_layer.objects.active = dst
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.samples = 1
+    bpy.ops.object.bake(type="NORMAL", normal_space="TANGENT", use_selected_to_active=True,
+                        cage_extrusion=0.04, max_ray_distance=0.3, margin=12)
+    dst.data.materials.clear()
+    for m in keep:
+        dst.data.materials.append(m)
+    px = np.empty(size * size * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    n = shrink(px.reshape(size, size, 4))[:, :, :3] * 2 - 1    # 1024 px
+    _, fid = rasterise(dst.data, np.zeros(len(dst.data.polygons), dtype=np.int32))
+    used = (fid >= 0) & (np.linalg.norm(n, axis=2) > 0.5)   # texels the hull really uses
+    flat = np.zeros_like(n)
+    flat[:, :, 2] = 1
+    n = np.where(used[:, :, None], n, flat)
+    vf = used.astype(np.float32)
+    low = np.dstack([blur(n[:, :, i] * vf, cfg.get("detail_blur", 10)) for i in range(3)]) \
+        / np.maximum(blur(vf, cfg.get("detail_blur", 10)), 1e-3)[:, :, None]
+    d = n - low
+    tilt = np.hypot(d[:, :, 0], d[:, :, 1])
+    print("detail tilt percentiles 50/80/90/95/99:", np.round(np.percentile(tilt[used], [50, 80, 90, 95, 99]), 3))
+    # only the strong, sharp features (panel gaps, creases, vents): the generated
+    # surface's faint ripples would read as dents
+    t0, t1 = cfg.get("detail_min", (0.07, 0.16))
+    keep = np.clip((tilt - t0) / (t1 - t0), 0, 1)
+    keep = keep * keep * (3 - 2 * keep)
+    d = d * keep[:, :, None]
+    k = cfg.get("detail", 1.3) * (1 - 0.75 * glass)[:, :, None]   # crisp seams, quiet windows
+    det = np.dstack([d[:, :, 0] * k[:, :, 0], d[:, :, 1] * k[:, :, 0], np.ones(d.shape[:2])])
+    det /= np.linalg.norm(det, axis=2, keepdims=True)
+    inner = used.copy()
+    for _ in range(2):   # no detail on the last texels of each UV island (seams would show as lines)
+        inner = ~grow(~inner)
+    det = np.where(inner[:, :, None], det, flat)
+    h, w = det.shape[:2]
+    if base is not None:
+        # shut lines: grooves (normals leaning in from both sides) darken the paint,
+        # like the gaps round real doors, bonnet and bumpers
+        div = np.gradient(det[:, :, 0], axis=1) + np.gradient(det[:, :, 1], axis=0)
+        cav = smooth(np.clip(-div * cfg.get("gap_dark", 3.5), 0, 1)) * inner
+        bp = np.empty(w * h * 4, dtype=np.float32)
+        base.pixels.foreach_get(bp)
+        bp = bp.reshape(h, w, 4)
+        k = 1 - cav * (0.5 + 0.35 * (paint > 0.5))
+        bp[:, :, :3] *= k[:, :, None]
+        base.pixels.foreach_set(bp.ravel())
+        base.save()
+        print("shut lines: %.3f of the body" % float((cav > 0.3).mean()))
+    outimg = bpy.data.images.new(name + "_normal", w, h, alpha=False)
+    outimg.colorspace_settings.name = "Non-Color"
+    outimg.pixels.foreach_set(np.dstack([det * 0.5 + 0.5, np.ones((h, w))]).astype(np.float32).ravel())
+    outimg.filepath_raw = os.path.join(OUT_DIR, name + "_normal.png")
+    outimg.file_format = "PNG"
+    outimg.save()
+    print("normal detail: mean tilt %.3f" % float(np.mean(np.hypot(det[:, :, 0], det[:, :, 1])[used])))
 
 
 def build(name, cfg):
@@ -1309,7 +1393,9 @@ def build(name, cfg):
                 for p in hull.data.polygons]
         obm.free()
         print("faces off the original surface: %d of %d" % (sum(fill), len(fill)))
-        bpy.data.objects.remove(body, do_unlink=True)
+        orig = body
+        orig.name = "Original"
+        orig.hide_set(True)
         body = hull
         body.name = "Body"
         me = body.data
@@ -1321,6 +1407,12 @@ def build(name, cfg):
         me.materials.clear()
         me.materials.append(mat)
         smooth_body(body, 0, cfg.get("normal_smooth", 1), 0)
+        if not cfg.get("traffic"):
+            mpx = np.empty(TEX * TEX * 4, dtype=np.float32)
+            mask.pixels.foreach_get(mpx)
+            mpx = mpx.reshape(TEX, TEX, 4)
+            bake_normals(name, orig, body, mpx[:, :, 1], cfg=cfg, base=base, paint=mpx[:, :, 0])
+        bpy.data.objects.remove(orig, do_unlink=True)
         arch_liners(body, wheels)
     else:
         labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0), cfg.get("glass_zone"), cfg.get("tail_band"),
