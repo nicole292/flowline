@@ -1707,7 +1707,10 @@ func _dev_harness(dt: float) -> void:
 						Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 						Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT)])
 			if _run_dt > 0.05:
-				print("HITCH %.1f ms at t=%.2f dist=%d traffic=%d" % [_run_dt * 1000.0, _run_time, int(score.distance), sim.agents.size()])
+				print("HITCH %.1f ms at t=%.2f dist=%d traffic=%d (script %.1f ms, physics %.1f ms)" % [_run_dt * 1000.0,
+						_run_time, int(score.distance), sim.agents.size(),
+						Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+						Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0])
 	# Every rendered frame the camera must be near the car (catches world-rebase slips).
 	if _args.has("bench") and state == State.PLAYING and not _cockpit_on \
 			and absf(camera.global_position.z - player_z) > 40.0:

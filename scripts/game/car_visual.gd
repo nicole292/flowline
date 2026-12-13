@@ -85,6 +85,12 @@ static func shared_material(key: String) -> Material:
 		"Tire":
 			m.albedo_color = Color(0.03, 0.03, 0.032)
 			m.roughness = 0.9
+		"TireTex":   # the player cars' real tyres (tools/blender/import_mint.py): tread and sidewall
+			m.albedo_texture = load("res://assets/vehicles/tyre_albedo.png")
+			m.normal_enabled = true
+			m.normal_texture = load("res://assets/vehicles/tyre_normal.png")
+			m.normal_scale = 1.0
+			m.roughness = 0.82
 		"Rim":
 			m.albedo_color = Color(0.66, 0.67, 0.7)
 			m.metallic = 1.0
@@ -595,7 +601,7 @@ func _apply_materials(n: Node) -> void:
 					_tail_slots.append([mi, i])
 				"Rim":
 					mi.set_surface_override_material(i, _rim)
-				"Glass", "Trim", "Chrome", "Tire", "Headlight", "TailLens", "Plate", "Gloss", "Caliper", "SirenRed", \
+				"Glass", "Trim", "Chrome", "Tire", "TireTex", "Headlight", "TailLens", "Plate", "Gloss", "Caliper", "SirenRed", \
 						"SirenBlue", "Cracked":
 					mi.set_surface_override_material(i, shared_material(key))
 	for c in n.get_children():

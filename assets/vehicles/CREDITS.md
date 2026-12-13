@@ -42,4 +42,8 @@ livery):
 | t_bus | city-transit-bus |
 | t_police | black-and-white-police-car |
 
+The player cars' wheels (tyre with its tread and sidewall textures, tyre_albedo.png /
+tyre_normal.png, and the rims) come from the same source and licence: car-wheel-and-tire
+(ten-spoke rim and tyre) and alloy-wheel-rim (multi-spoke rim, on meridian, ronin and halcyon).
+
 The cockpits are built by tools/blender/build_cars.py.

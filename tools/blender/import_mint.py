@@ -42,13 +42,13 @@ CARS = {
     # pipe_z / plate_z: their heights (m); spokes / twin_spokes: the game wheels' style.
     "vanta": dict(src="red-sports-car.glb", L=4.48, W=2.12, spokes=5, twin_spokes=True, pipes=[-0.55, 0.55], tail="pair", hue_tol=0.12),
     "kestrel": dict(src="red-hot-hatchback.glb", L=4.06, W=2.02, spokes=6, pipes=[0.55], tail="pair", tail_h=0.09, tail_wrap=0.34),
-    "meridian": dict(src="drift-sedan.glb", L=4.86, wheel_slack=0.07, W=2.09, spokes=10, pipes=[-0.62, -0.5, 0.5, 0.62]),
+    "meridian": dict(wheel="mesh", src="drift-sedan.glb", L=4.86, wheel_slack=0.07, W=2.09, spokes=10, pipes=[-0.62, -0.5, 0.5, 0.62]),
     # (open cockpit: the rebuilt hull folds into it, so this one keeps its own mesh)
     "brute": dict(src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6], tail="pair", tail_h=0.08,
-                  remesh=False),
-    "ronin": dict(src="1990s-tuner-coupe.glb", L=4.45, W=2.15, paint=(0.40, 0.56, 0.80), spokes=6, twin_spokes=True,
+                  remesh=False, side_paint=True, side_z=0.12),
+    "ronin": dict(wheel="mesh", src="1990s-tuner-coupe.glb", L=4.45, W=2.15, paint=(0.40, 0.56, 0.80), spokes=6, twin_spokes=True,
                   pipes=[-0.08, 0.08], tail_band=(0.72, 0.95)),
-    "halcyon": dict(src="grand-tourer-coupe.glb", L=4.76, glass_zone=[(0.18, 0.67, 0.99), (0.04, 0.2, 0.97, 0.52)], W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6], tail="bar", plate_z=0.6),
+    "halcyon": dict(wheel="mesh", src="grand-tourer-coupe.glb", L=4.76, glass_zone=[(0.18, 0.67, 0.99), (0.04, 0.2, 0.97, 0.52)], W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6], tail="bar", plate_z=0.6),
     "solstice": dict(src="purple-sports-car.glb", L=4.56, W=2.22, spokes=10, pipes=[-0.5, 0.5]),
     "vortex": dict(src="green-sports-car.glb", L=4.72, W=2.28, spokes=6, twin_spokes=True, pipes=[-0.1, 0.1]),
     "zenith": dict(src="blue-sports-car.glb", L=4.92, glass_zone=(0.33, 0.73, 1.05), W=2.26, paint=(0.21, 0.28, 0.54), spokes=10, pipes=[]),
@@ -61,7 +61,7 @@ T = "../mint_traffic/"
 TRAFFIC = {
     "t_sedan": dict(src=T + "silver-sedan-car.glb", L=4.65, W=1.80, spokes=5, paint=(0.70, 0.715, 0.73), tol=0.16),
     "t_hatch": dict(src=T + "blue-hatchback-car.glb", L=3.95, W=1.74, spokes=5),
-    "t_suv": dict(src=T + "white-suv.glb", L=4.75, W=1.93, spokes=6, H=1.80, H_from=0.9),
+    "t_suv": dict(src=T + "white-suv.glb", L=4.75, W=1.93, spokes=6, H=1.80, H_from=0.9, side_paint=True, side_z=0.2),
     "t_van": dict(src=T + "white-delivery-van.glb", L=5.25, W=2.00, spokes=5),
     "t_pickup": dict(src=T + "single-cab-pickup-truck.glb", L=5.35, W=1.96, spokes=6),
     "t_truck": dict(src=T + "white-box-truck.glb", L=7.6, W=2.30, spokes=10, hull_res=(110, 64), plate_z=0.72, tail="pair", tail_z=0.8, tail_h=0.1, H=3.45, glass_from=0.7,
@@ -100,6 +100,7 @@ HUB, TYRE, UPPER, REAR, FRONT, BODY, ZONE, TAILBAND, FILL, TOP, NOGLASS, SIDE = 
 
 def clear():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _WHEEL_TEMPLATES.clear()
 
 
 def base_image(mat):
@@ -221,7 +222,7 @@ def wheel_of(face_verts, centre, wheels, slack=0.0):
     return None
 
 
-def face_labels(me, wheels, slack=0.0, zone=None, band=None, fill=None, glass_from=None):
+def face_labels(me, wheels, slack=0.0, zone=None, band=None, fill=None, glass_from=None, side_z=0.3):
     zones = [] if not zone else ([zone] if isinstance(zone[0], (int, float)) else list(zone))
     H = max(v.co.z for v in me.vertices)
     ys = [v.co.y for v in me.vertices]
@@ -258,7 +259,7 @@ def face_labels(me, wheels, slack=0.0, zone=None, band=None, fill=None, glass_fr
             b |= NOGLASS   # e.g. a truck's box: windows only in the cab
         if p.normal.z > 0.55:
             b |= TOP
-        if abs(p.normal.x) > 0.75 and not b & (FRONT | REAR) and c.z > 0.3:
+        if abs(p.normal.x) > 0.75 and not b & (FRONT | REAR) and c.z > side_z:
             b |= SIDE   # door and flank panels
         if fill is not None and fill[p.index]:
             b |= FILL   # rebuilt surface away from the original: nothing reliable to project
@@ -489,6 +490,8 @@ def make_textures(name, img, lab, fid, cfg):
         paint = sstep(0.4, 0.6, nblur(np.maximum(paint, window.astype(np.float32) * 0), 14)) * (1 - win_f)
         glass = win_f
         window = win_f > 0.5
+    if cfg.get("side_paint") and not cfg.get("clean_edges"):
+        paint = np.maximum(paint, (((lab & SIDE) > 0) & ~wheel & ~window).astype(np.float32))
     rim = (((lab & HUB) > 0) & (lum > 0.25)).astype(np.float32)
     red = (rgb[:, :, 0] > 0.07) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 2])   # dark red lenses too
     white = (mn > 0.72) & (dist > tol)
@@ -730,15 +733,193 @@ def crush(objs, wheels, crush_cfg, W):
 
 
 def game_wheels(wheels, cfg):
-    """Replaces the model's flat wheels with the game's: same hub and size."""
+    """Replaces the model's flat wheels with the game's: same hub and size.
+    Player cars get real wheels (mint_wheel); traffic keeps the light procedural ones."""
     mats = bc.materials_for((0.6, 0.6, 0.6))
     objs = {}
     for n, w in wheels.items():
         width = float(np.clip((w["x_out"] - w["x_in"] - 0.06) * 0.92, 0.22, 0.34))
         sp = bc.spec(wr=w["r"] / 1.06, tw=width, rim=cfg.get("rim", 0.74), spokes=cfg.get("spokes", 10),
                      twin_spokes=cfg.get("twin_spokes", False), kit=True)
-        objs[n] = bc.build_wheel(sp, n, w["c"], mats)
+        if cfg.get("traffic"):
+            objs[n] = bc.build_wheel(sp, n, w["c"], mats)
+        else:
+            objs[n] = mint_wheel(sp, n, w["c"], mats, cfg.get("wheel", "ten"))
     return objs
+
+
+# Real wheels from two CC0 Mint models: the tyre (tread and sidewall, its texture
+# shared by every car as assets/vehicles/tyre_albedo.png / tyre_normal.png) and
+# either that model's own ten-spoke rim ("ten") or the multi-spoke alloy ("mesh").
+# Rim faces take the garage rim colour (material "Rim"), dark rim parts "Trim".
+PARTS = os.path.join(ROOT, "..", "flowline_raw", "mint_parts")
+TYRE_SRC, ALLOY_SRC = "car-wheel-and-tire.glb", "alloy-wheel-rim.glb"
+TYRE_IN = 0.655   # the source tyre's inner edge, as a fraction of its outer radius
+_WHEEL_TEMPLATES = {}
+
+
+def _import_part(fname):
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=os.path.join(PARTS, fname))
+    new = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]
+    o = new[0]
+    for x in [x for x in bpy.data.objects if x not in before and x != o]:
+        bpy.data.objects.remove(x, do_unlink=True)
+    o.parent = None
+    o.data.transform(o.matrix_world)
+    o.matrix_world = Matrix.Identity(4)
+    return o
+
+
+def _face_lum(o, img):
+    """Albedo luminance under each face (its UV centre)."""
+    w, h = img.size
+    px = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(h, w, 4)
+    uv = o.data.uv_layers.active.data
+    out = []
+    for p in o.data.polygons:
+        u = sum((uv[i].uv for i in p.loop_indices), Vector((0, 0))) / p.loop_total
+        c = px[int(min(max(u.y, 0), 0.999) * h), int((u.x % 1) * w), :3]
+        out.append(float(c @ np.array([0.3, 0.59, 0.11])))
+    return out
+
+
+def _save_tyre_textures(mat):
+    """The tyre model's colour and normal maps, once, at 1024 px."""
+    nt = mat.node_tree
+    for l in nt.links:
+        if l.from_node.type != "TEX_IMAGE":
+            continue
+        kind = "albedo" if l.to_socket.name == "Base Color" else (
+            "normal" if l.to_node.type == "NORMAL_MAP" else None)
+        if kind is None:
+            continue
+        img = l.from_node.image.copy()
+        img.scale(1024, 1024)
+        img.filepath_raw = os.path.join(OUT_DIR, "tyre_%s.png" % kind)
+        img.file_format = "PNG"
+        img.save()
+
+
+def wheel_template(style, mats):
+    """A unit wheel: axis X, outer face +X, outer radius 1, width 1 (x in -0.5..0.5),
+    materials TireTex / Rim / Trim, decimated to a few thousand triangles."""
+    if style in _WHEEL_TEMPLATES:
+        return _WHEEL_TEMPLATES[style]
+    tex_mat = bpy.data.materials.get("TireTex") or bpy.data.materials.new("TireTex")
+    tex_mat.use_nodes = True
+    o = _import_part(TYRE_SRC)   # axis X already, spokes on +X
+    src_mat = o.data.materials[0]
+    if not os.path.exists(os.path.join(OUT_DIR, "tyre_albedo.png")) or "--tyre-tex" in sys.argv:
+        _save_tyre_textures(src_mat)
+    img = base_image(src_mat)
+    me = o.data
+    co = np.array([v.co[:] for v in me.vertices])
+    mn, mx = co.min(0), co.max(0)
+    c = (mn + mx) / 2
+    R = (mx[1] - mn[1]) / 2
+    half = (mx[0] - mn[0]) / 2
+    me.transform(Matrix.Diagonal((0.5 / half, 1 / R, 1 / R, 1)) @ Matrix.Translation(-Vector(c)))
+    lum = _face_lum(o, img)
+    me.materials.clear()
+    for m in (tex_mat, mats["Rim"], mats["Trim"]):
+        me.materials.append(m)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    drop = []
+    for f in bm.faces:
+        cc = f.calc_center_median()
+        r = math.hypot(cc.y, cc.z)
+        if r >= TYRE_IN:
+            f.material_index = 0
+        elif style == "mesh":
+            drop.append(f)   # the alloy goes here instead
+        else:
+            f.material_index = 1 if lum[f.index] > 0.27 else 2
+    bmesh.ops.delete(bm, geom=drop, context="FACES")
+    bm.to_mesh(me)
+    bm.free()
+    if style == "mesh":
+        a = _import_part(ALLOY_SRC)   # axis Y: turn it to X, the face to +X
+        a.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z"))
+        ac = np.array([v.co[:] for v in a.data.vertices])
+        amn, amx = ac.min(0), ac.max(0)
+        acen = (amn + amx) / 2
+        ar = (amx[1] - amn[1]) / 2
+        k = (TYRE_IN + 0.01) / ar
+        # face just inside the tyre's outer wall; depth like a real dished rim
+        a.data.transform(Matrix.Translation((0.18, 0, 0)) @ Matrix.Diagonal((k * 1.6, k, k, 1))
+                         @ Matrix.Translation(-Vector(acen)))
+        alum = _face_lum(a, base_image(a.data.materials[0]))
+        a.data.materials.clear()
+        a.data.materials.append(mats["Rim"])
+        a.data.materials.append(mats["Trim"])
+        for p, lv in zip(a.data.polygons, alum):
+            p.material_index = 0 if lv > 0.25 else 1
+        a.data.uv_layers.new(name="UVMap") if not a.data.uv_layers else None
+        # a dark barrel behind it, so no daylight shows through the spokes
+        mb = bc.MeshBuilder()
+        mb.revolve([(TYRE_IN, 0.42), (TYRE_IN - 0.02, 0.3), (TYRE_IN - 0.02, -0.42), (0.001, -0.3)], 32, "Trim")
+        barrel = mb.build("Barrel", mats)
+        bpy.ops.object.select_all(action="DESELECT")
+        for x in (o, a, barrel):
+            x.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.join()
+    dec = o.modifiers.new("dec", "DECIMATE")
+    dec.ratio = 0.14 if style == "ten" else 0.09
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.modifier_apply(modifier=dec.name)
+    o.data.shade_smooth() if hasattr(o.data, "shade_smooth") else None
+    o.data.set_sharp_from_angle(angle=math.radians(40))
+    o.name = "WheelTemplate_" + style
+    o.hide_render = True
+    o.hide_set(True)
+    print("wheel template %s: %d tris" % (style, sum(len(p.vertices) - 2 for p in o.data.polygons)))
+    _WHEEL_TEMPLATES[style] = o
+    return o
+
+
+def drop_wheel_templates():
+    """The templates are not part of the car: gone before the AO bake and export."""
+    for o in _WHEEL_TEMPLATES.values():
+        bpy.data.objects.remove(o, do_unlink=True)
+    _WHEEL_TEMPLATES.clear()
+
+
+def mint_wheel(sp, name, pos, mats, style):
+    t = wheel_template(style, mats)
+    me = t.data.copy()
+    rim = sp["rim"]
+    # rim to the car's rim size, the tyre wall from there out (tread and all)
+    for v in me.vertices:
+        r = math.hypot(v.co.y, v.co.z)
+        if r < 1e-6:
+            continue
+        r2 = r * rim / TYRE_IN if r < TYRE_IN else rim + (r - TYRE_IN) * (1 - rim) / (1 - TYRE_IN)
+        v.co.y *= r2 / r
+        v.co.z *= r2 / r
+    me.transform(Matrix.Diagonal((sp["tw"], sp["wr"], sp["wr"], 1)))
+    obj = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(obj)
+    # brake disc and caliper behind the spokes
+    rr = sp["wr"] * rim
+    mb = bc.MeshBuilder()
+    mb.revolve([(rr * 0.78, -0.01), (rr * 0.78, 0.01)], 36, "Chrome", cap_end=True)
+    mb.box((0.0, 0.0, rr * 0.62), (0.07, 0.16, 0.09), "Caliper")
+    brake = mb.build(name + "_brake", mats)
+    bpy.ops.object.select_all(action="DESELECT")
+    brake.select_set(True)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.join()
+    obj.location = pos
+    if pos.x < 0:
+        obj.rotation_euler = (0, 0, math.pi)
+    return obj
 
 
 def split_wheels(body, owner, wheels, mat):
@@ -1132,7 +1313,8 @@ def build(name, cfg):
         body = hull
         body.name = "Body"
         me = body.data
-        labels, _ = face_labels(me, {}, 0.0, cfg.get("glass_zone"), cfg.get("tail_band"), fill, cfg.get("glass_from"))
+        labels, _ = face_labels(me, {}, 0.0, cfg.get("glass_zone"), cfg.get("tail_band"), fill, cfg.get("glass_from"),
+                                cfg.get("side_z", 0.3))
         lab, fid = rasterise(me, labels)
         base, mask = make_textures(name, src_img, lab, fid, dict(cfg, clean_edges=True))
         mat = paint_tex_material(base)
@@ -1141,7 +1323,8 @@ def build(name, cfg):
         smooth_body(body, 0, cfg.get("normal_smooth", 1), 0)
         arch_liners(body, wheels)
     else:
-        labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0), cfg.get("glass_zone"), cfg.get("tail_band"))
+        labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0), cfg.get("glass_zone"), cfg.get("tail_band"),
+                                    side_z=cfg.get("side_z", 0.3))
         lab, fid = rasterise(me, labels)
         base, mask = make_textures(name, src_img, lab, fid, cfg)
         mat = paint_tex_material(base)
@@ -1150,6 +1333,7 @@ def build(name, cfg):
             bpy.data.objects.remove(o, do_unlink=True)   # the model's own (flat) wheels
         smooth_body(body, cfg.get("smooth", 0), cfg.get("normal_smooth", 4), cfg.get("fair", 40))
     wobjs = game_wheels(wheels, cfg)
+    drop_wheel_templates()
     add_extras(body, cfg)
     if bar is not None:
         add_siren(body, bar)
