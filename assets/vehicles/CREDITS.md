@@ -18,4 +18,13 @@ by tools/blender/import_mint.py: rescaled, re-materialled for the game's paint s
 | vortex | green-sports-car |
 | zenith | blue-sports-car |
 
-Traffic, bikes and the cockpit are built by tools/blender/build_cars.py.
+The motorcycles come from the same source and licence (converted by the same
+script with their own wheels, plus the game's rider, side stand and plate):
+
+| Bike | Source model |
+|---|---|
+| raptor | red-sport-bike-motorcycle |
+| nomad | blue-street-motorbike |
+| t_moto (traffic) | red-commuter-motorcycle |
+
+Traffic cars and the cockpits are built by tools/blender/build_cars.py.

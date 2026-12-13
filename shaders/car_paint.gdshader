@@ -85,9 +85,12 @@ void fragment() {
 	float h = r.y;
 	vec3 sky = mix(car_sky_horizon.rgb, car_sky_top.rgb, sqrt(clamp(h, 0.0, 1.0)));
 	vec3 road = mix(car_sky_horizon.rgb * 0.35, car_ground.rgb, smoothstep(0.0, 0.12, -h));
-	vec3 env = h > 0.0 ? sky : road;
+	// Textured (generated) bodies are never perfectly fair: a hard horizon line zigzags
+	// across their panels like smudges, so theirs is a soft gradient.
+	float soft = textured ? 0.14 : 0.0;
+	vec3 env = textured ? mix(road, sky, smoothstep(-soft, soft, h)) : (h > 0.0 ? sky : road);
 	// The bright band where the sky meets the land: the line that makes paint read as glossy.
-	env += car_sky_horizon.rgb * 0.5 * (1.0 - smoothstep(0.0, 0.035, abs(h - 0.02)));
+	env += car_sky_horizon.rgb * (textured ? 0.3 : 0.5) * (1.0 - smoothstep(0.0, 0.035 + soft, abs(h - 0.02)));
 
 	float nv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	// Pearl: the base colour slides toward a cooler, lighter hue at the edges,

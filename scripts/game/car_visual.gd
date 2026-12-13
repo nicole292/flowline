@@ -202,6 +202,8 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 	height = aabb.end.y
 	_paint.set_shader_parameter("roof_y", _roof_line(id) if persistent_lights else 99.0)  # liveries: player car only
 	is_bike = _model.find_child("Wheel_F", true, false) != null
+	if is_bike:  # mirrors and bar ends stick out: collide like the slim bike it is
+		width = minf(width, 0.8)
 	lean = 0.0
 	_stand = _model.find_child("Stand", true, false)
 	_riders.clear()

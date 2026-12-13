@@ -52,6 +52,19 @@ CARS = {
     "zenith": dict(src="blue-sports-car.glb", L=4.92, glass_zone=(0.33, 0.73, 1.05), W=2.26, paint=(0.21, 0.28, 0.54), spokes=10, pipes=[]),
 }
 
+# Motorcycles: rider placement measured on each model (at L=2.05): grip (x, y, z)
+# of the right grip, pelvis on the seat, right ankle on the peg; plate (y, z).
+BIKES = {
+    "raptor": dict(src="red-sport-bike-motorcycle.glb", L=2.05, style="sport", grip=(0.40, 0.43, 1.11),
+                   pelvis=(0, -0.33, 1.06), ankle=(0.17, -0.27, 0.62), lean=1.0, plate=(-0.93, 0.84)),
+    "nomad": dict(src="blue-street-motorbike.glb", L=2.05, style="naked", grip=(0.39, 0.32, 1.24),
+                  pelvis=(0, -0.28, 1.0), ankle=(0.18, -0.18, 0.42), lean=0.4, plate=(-0.84, 0.79),
+                  paint=(0.12, 0.28, 0.78)),
+    "t_moto": dict(src="red-commuter-motorcycle.glb", L=2.05, style="naked", grip=(0.38, 0.29, 1.29),
+                   pelvis=(0, -0.28, 1.05), ankle=(0.17, -0.10, 0.46), lean=0.15, plate=(-0.99, 0.68),
+                   paint=(0.80, 0.16, 0.14), wheel_r={"Wheel_R": 0.305}),
+}
+
 # face label bits, rasterised into texture space
 HUB, TYRE, UPPER, REAR, FRONT, BODY, ZONE, TAILBAND = 1, 2, 4, 8, 16, 32, 64, 128
 
@@ -158,6 +171,11 @@ def wheel_of(face_verts, centre, wheels, slack=0.0):
     """Which wheel a face belongs to (all its corners inside the wheel's drum);
     slack widens the drum for cambered / poked-out wheels."""
     for n, w in wheels.items():
+        if w.get("bike"):   # one wheel on the centre line, as wide as its tyre
+            if all(math.hypot(v.y - w["c"].y, v.z - w["c"].z) <= w["r"] * 1.03 + 0.01 + slack
+                   and abs(v.x) < w["x_out"] + slack for v in face_verts):
+                return n
+            continue
         if centre.x * w["sx"] <= 0:
             continue
         if all(math.hypot(v.y - w["c"].y, v.z - w["c"].z) <= w["r"] * 1.03 + 0.01 + slack
@@ -271,6 +289,30 @@ def blur(m, passes):
     return m
 
 
+def pad(a, used, n=24):
+    """Edge padding: copies each used texel's value outwards into the unused texels
+    around it, so mipmaps and filtering never mix in the unrelated texture there
+    (which shows up on the car as dark grime along every UV seam)."""
+    a = a.copy()
+    filled = used.copy()
+    one = a.ndim == 2
+    if one:
+        a = a[:, :, None]
+    for _ in range(n):
+        acc = np.zeros_like(a)
+        cnt = np.zeros(filled.shape, dtype=np.float32)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dy or dx:
+                    f = np.roll(np.roll(filled, dy, 0), dx, 1)
+                    acc += np.roll(np.roll(a, dy, 0), dx, 1) * f[:, :, None]
+                    cnt += f
+        new = ~filled & (cnt > 0)
+        a[new] = acc[new] / cnt[new][:, None]
+        filled |= new
+    return a[:, :, 0] if one else a
+
+
 def make_textures(name, img, lab, fid, cfg):
     w, h = img.size
     px = np.empty(w * h * 4, dtype=np.float32)
@@ -339,6 +381,8 @@ def make_textures(name, img, lab, fid, cfg):
     window = np.zeros_like(valid)
     window[valid] = glass_face[fid[valid]]
     window |= (lab & ZONE) > 0
+    if cfg.get("bike"):   # dark seats, tanks and engines are not windows
+        window = (lab & ZONE) > 0
     if ref_sat > 0.3:
         # light, greyish smudges (baked highlights) inside painted panels: paint them too
         closed = paint > 0.5
@@ -348,22 +392,44 @@ def make_textures(name, img, lab, fid, cfg):
             closed = ~grow(~closed)
         smudge = closed & (sat < 0.35) & (mx > 0.25) & ~wheel & ~window
         paint = np.maximum(paint, smudge.astype(np.float32))
+    # Specks: dark / off-colour flecks inside painted panels (the generated texture is
+    # noisy) read as grime. Fill small holes in the paint, and paint every triangle
+    # that is mostly paint already, keeping lamps, windows and wheels.
+    lampish = (((lab & REAR) > 0) & (rgb[:, :, 0] > 0.07) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 1])
+               & (rgb[:, :, 0] > 1.5 * rgb[:, :, 2])) | (((lab & FRONT) > 0) & (mn > 0.72))
+    lampish &= paint < 0.5
+    true_paint = paint > 0.5   # (shade is taken from these only, not from the filled flecks)
+    fillable = ~wheel & ~window & ~lampish & valid
+    closed = paint > 0.5
+    for _ in range(5):
+        closed = grow(closed)
+    for _ in range(5):
+        closed = ~grow(~closed)
+    pf = np.bincount(fid[valid], weights=(paint[valid] > 0.5).astype(np.float64), minlength=nf) / np.maximum(total, 1)
+    face_paint = np.zeros_like(valid)
+    face_paint[valid] = pf[fid[valid]] > 0.55
+    paint = np.maximum(paint, ((closed | face_paint) & fillable).astype(np.float32))
     paint = paint * ~window   # a window triangle is all glass
     glass = np.maximum((upper & glassy & ~wheel).astype(np.float32) * (1 - paint), window.astype(np.float32))
+    if cfg.get("bike"):
+        glass = window.astype(np.float32)
     rim = (((lab & HUB) > 0) & (lum > 0.25)).astype(np.float32)
     red = (rgb[:, :, 0] > 0.07) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 2])   # dark red lenses too
     white = (mn > 0.72) & (dist > tol)
     lamp = ((((lab & REAR) > 0) & red) | (((lab & FRONT) > 0) & white)).astype(np.float32) * (paint < 0.05)
     lamp = np.maximum(lamp, (((lab & TAILBAND) > 0) & (paint < 0.05) & ~window).astype(np.float32))
+    paint, glass, rim, lamp = (pad(m.astype(np.float32), valid) for m in (paint, glass, rim, lamp))
     paint, glass, rim, lamp = smooth(paint), smooth(glass), smooth(rim), smooth(lamp)
     # painted texels keep only their light/shade (as grey) for the shader to tint
     ref_l = float(ref @ np.array([0.3, 0.59, 0.11]))
     # only the broad light and shade: blurred within the paint, so smudges vanish
-    pm = (paint > 0.5).astype(np.float32)
+    pm = (true_paint & (paint > 0.5)).astype(np.float32)
     soft = blur(lum * pm, 6) / np.maximum(blur(pm, 6), 1e-3)
     soft = np.where(pm > 0, soft, lum)
-    shade = np.clip(soft / max(ref_l, 0.05), 0.7, 1.15)[:, :, None] * 0.5
+    soft = np.where(pm > 0, soft, blur(lum * pm, 12) / np.maximum(blur(pm, 12), 1e-3))   # flecks: nearby paint
+    shade = np.clip(soft / max(ref_l, 0.05), 0.8, 1.08)[:, :, None] * 0.5
     rgb = rgb * (1 - paint[:, :, None]) + shade * paint[:, :, None]
+    rgb = pad(np.where(valid[:, :, None], rgb, 0).astype(np.float32), valid)
     print("mask cover: paint %.2f glass %.2f rim %.3f lamp %.3f" % (
         paint.mean(), glass.mean(), rim.mean(), lamp.mean()))
     base = bpy.data.images.new(name + "_base", TEX, TEX, alpha=False)
@@ -392,19 +458,38 @@ def paint_tex_material(base):
     return m
 
 
-def smooth_body(body, passes):
-    """The generated surfaces are a little lumpy, which glossy paint shows as wobbly
-    reflections: a few volume-preserving Laplacian passes even them out."""
-    if passes <= 0:
-        return
+def smooth_body(body, passes, normal_passes=10):
+    """The generated surfaces are lumpy (crumpled-foil reflections). Weld the seams,
+    even the shape out with volume-preserving Laplacian passes, then give the body
+    soft averaged shading normals so the paint reflects in clean, flowing bands."""
     bm = bmesh.new()
     bm.from_mesh(body.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0015)
     for _ in range(passes):
         bmesh.ops.smooth_laplacian_vert(bm, verts=bm.verts, lambda_factor=0.4, lambda_border=0.0,
                                         use_x=True, use_y=True, use_z=True, preserve_volume=True)
     bm.to_mesh(body.data)
     bm.free()
-    body.data.update()
+    me = body.data
+    me.update()
+    for p in me.polygons:
+        p.use_smooth = True
+    n = len(me.vertices)
+    nrm = np.empty(n * 3, dtype=np.float64)
+    me.vertices.foreach_get("normal", nrm)
+    nrm = nrm.reshape(n, 3)
+    ed = np.empty(len(me.edges) * 2, dtype=np.int64)
+    me.edges.foreach_get("vertices", ed)
+    a, b = ed[0::2], ed[1::2]
+    deg = np.bincount(a, minlength=n) + np.bincount(b, minlength=n)
+    for _ in range(normal_passes):   # each pass: average with the neighbours
+        acc = nrm.copy()
+        np.add.at(acc, a, nrm[b])
+        np.add.at(acc, b, nrm[a])
+        nrm = acc / (deg + 1)[:, None]
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1), 1e-9)[:, None]
+    me.normals_split_custom_set_from_vertices([tuple(v) for v in nrm])
+    me.update()
 
 
 def add_extras(body, cfg):
@@ -591,7 +676,7 @@ def build(name, cfg):
     split_wheels(body, owner, wheels, mat)
     for o in [o for o in bpy.context.scene.objects if o.name.startswith("Wheel_")]:
         bpy.data.objects.remove(o, do_unlink=True)   # the model's own (flat) wheels
-    smooth_body(body, cfg.get("smooth", 3))
+    smooth_body(body, cfg.get("smooth", 3), cfg.get("normal_smooth", 6))
     wobjs = game_wheels(wheels, cfg)
     add_extras(body, cfg)
     root = bpy.data.objects.new(name, None)
@@ -611,6 +696,105 @@ def build(name, cfg):
     render_previews(name, cfg["L"])
 
 
+def find_bike_wheels(me, fixed=None):
+    """The two wheels of a motorcycle: contact point on the centre line, radius from
+    the tread normals (as for cars), width from the tyre's own vertices."""
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    nr = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("normal", nr)
+    nr = nr.reshape(-1, 3)
+    wheels = {}
+    for name, s in (("Wheel_F", 1), ("Wheel_R", -1)):
+        q = (co[:, 2] < 0.03) & (co[:, 1] * s > 0.3) & (np.abs(co[:, 0]) < 0.15)
+        if q.sum() < 4:
+            raise RuntimeError("no ground contact at " + name)
+        y0 = float(np.median(co[q, 1]))
+        # circle fit on the lower half of the tyre (only the tyre is down there)
+        near = (np.abs(co[:, 0]) < 0.05) & (np.abs(co[:, 1] - y0) < 0.45) & (co[:, 2] < 0.24)
+        best, r = -1.0, 0.3
+        for rr in np.arange(0.24, 0.40, 0.002):
+            d = np.hypot(co[near, 1] - y0, co[near, 2] - rr)
+            sc = np.count_nonzero(np.abs(d - rr) < 0.008) / rr
+            if sc > best:
+                best, r = sc, float(rr)
+        r = (fixed or {}).get(name, r)   # (where the fit is fooled by a sprocket, exhaust...)
+        d = np.hypot(co[:, 1] - y0, co[:, 2] - r)
+        tyre = (np.abs(d - r) < 0.025) & (co[:, 2] < 0.5 * r) & (np.abs(co[:, 0]) < 0.2)
+        xw = float(np.percentile(np.abs(co[tyre, 0]), 97)) + 0.012 if tyre.sum() > 10 else 0.08
+        wheels[name] = dict(c=Vector((0.0, y0, r)), r=r, sx=0, x_in=0.0, x_out=xw, bike=True)
+        print("%s y=%.3f r=%.3f half width %.3f" % (name, y0, r, xw))
+    return wheels
+
+
+def paint_uv(mask):
+    """A texture point deep inside a painted panel: faces mapped there wear the paint."""
+    w, h = mask.size
+    px = np.empty(w * h * 4, dtype=np.float32)
+    mask.pixels.foreach_get(px)
+    m = px.reshape(h, w, 4)[:, :, 0]
+    inner = blur((m > 0.98).astype(np.float32), 8)
+    r, c = np.unravel_index(int(np.argmax(inner)), inner.shape)
+    print("rider paint texel", r, c, "inner %.3f" % inner[r, c])
+    return ((c + 0.5) / w, (r + 0.5) / h)
+
+
+def build_bike(name, cfg):
+    clear()
+    cfg = dict(cfg, bike=True)
+    body = import_car(cfg)
+    me = body.data
+    src_img = base_image(me.materials[0])
+    wheels = find_bike_wheels(me, cfg.get("wheel_r"))
+    labels, owner = face_labels(me, wheels, 0.0, cfg.get("glass_zone"))
+    lab, fid = rasterise(me, labels)
+    base, mask = make_textures(name, src_img, lab, fid, cfg)
+    mat = paint_tex_material(base)
+    wobjs = split_wheels(body, owner, wheels, mat)
+    smooth_body(body, cfg.get("smooth", 1), cfg.get("normal_smooth", 2))
+    mats = bc.materials_for((0.6, 0.6, 0.6))
+    sp = dict(style=cfg["style"], grip=cfg["grip"], pelvis=cfg["pelvis"], ankle=cfg["ankle"], lean=cfg["lean"])
+    uv = paint_uv(mask)
+    for part in bc.build_rider_real(sp, mats):
+        part.parent = body
+        pm = part.data
+        if not pm.uv_layers:
+            pm.uv_layers.new(name="UVMap")
+        names = [m.name for m in pm.materials]
+        lay = pm.uv_layers[0].data
+        for poly in pm.polygons:   # the suit's painted panels take the bike's paint
+            for li in poly.loop_indices:
+                lay[li].uv = uv
+    # side stand (shown when parked), plate under the tail
+    px, pz = cfg["pelvis"][1], cfg["ankle"][2]
+    st = bc.MeshBuilder()
+    bc.tube(st, (-0.11, px + 0.25, pz - 0.05), (-0.30, px + 0.21, 0.05), 0.015, "Trim")
+    st.box((-0.30, px + 0.21, 0.04), (0.06, 0.05, 0.012), "Trim")
+    stand = st.build("Stand", mats)
+    stand.parent = body
+    py, pz = cfg["plate"]
+    mb = bc.MeshBuilder()
+    mb.box((0, py, pz), (0.21, 0.012, 0.14), "Trim")
+    mb.box((0, py - 0.007, pz), (0.19, 0.008, 0.12), "Plate")
+    d = mb.build("Details", mats, smooth=False)
+    d.parent = body
+    root = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(root)
+    body.parent = root
+    for o in wobjs.values():
+        o.parent = root
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in bpy.context.scene.objects:
+        o.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=os.path.join(OUT_DIR, name + ".glb"), export_format="GLB",
+                              use_selection=True, export_apply=True, export_yup=True)
+    tris = sum(len(p.vertices) - 2 for o in bpy.context.scene.objects if o.type == "MESH" for p in o.data.polygons)
+    print("BUILT %s tris=%d" % (name, tris))
+    preview_material(mat, mask, (0.45, 0.08, 0.75))
+    render_previews(name, 3.2)
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     only = argv[argv.index("--only") + 1].split(",") if "--only" in argv else None
@@ -618,6 +802,10 @@ def main():
         if only and name not in only:
             continue
         build(name, cfg)
+    for name, cfg in BIKES.items():
+        if not only or name not in only:   # bikes only when asked for by name
+            continue
+        build_bike(name, cfg)
 
 
 main()

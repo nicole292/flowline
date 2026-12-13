@@ -1052,6 +1052,8 @@ func _menu_camera(dt: float) -> void:
 	var ang := _menu_t * (0.08 if garage else 0.12) + 0.6 + _menu_drag
 	var k := 0.72 if player_view.is_bike else 1.0  # a bike is half a car long: come closer
 	var dist := (7.4 if garage else 7.5) * k
+	if _args.has("menu-dist"):   # harness: close-up screenshots
+		dist = float(_args["menu-dist"])
 	var want := target + Vector3(sin(ang) * dist, 1.45 if garage else 1.6, cos(ang) * dist)
 	camera.global_position = camera.global_position.lerp(want, 1.0 - exp(-6.0 * dt)) \
 			if _menu_t > 0.2 else want

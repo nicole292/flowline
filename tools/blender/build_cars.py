@@ -1553,6 +1553,10 @@ def build_rider_real(sp, mats):
     else:
         grips = {s: Vector((sx[s] * 0.34, 0.40, 1.08)) for s in sx}
         pelvis, lean, pitch, ankle = (0, -0.22, 0.94), 0.4, -0.15, (0.16, -0.02, 0.46)
+    if "grip" in sp:   # another bike's geometry (import_mint.py): its grips, seat and pegs
+        grips = {s: Vector((sx[s] * sp["grip"][0], sp["grip"][1], sp["grip"][2])) for s in sx}
+        pelvis, ankle = sp["pelvis"], sp["ankle"]
+        lean = sp.get("lean", lean)
     spec = grip_pose(grips, {s: (sx[s] * 0.2, 1, -0.3) for s in sx}, {s: (sx[s], 0, 0) for s in sx},
                      pelvis, lean, head_pitch=pitch, curl=52.0, thumb_curl=18.0, foot_dir=(0, 1, -0.45))
     for s in sx:
@@ -2064,8 +2068,14 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(PREVIEW_DIR, exist_ok=True)
     extra = [(n, None) for n in list(WRECKS) + ["t_police"] + list(COCKPITS)]
+    # The player cars and the bikes now come from tools/blender/import_mint.py:
+    # built here only when asked for by name (the old procedural versions).
+    mint = {"vanta", "kestrel", "meridian", "brute", "ronin", "halcyon", "solstice", "vortex", "zenith",
+            "raptor", "nomad", "t_moto"}
     for name, sp in list(CARS.items()) + list(BIKES.items()) + extra:
         if only and name not in only:
+            continue
+        if not only and name in mint:
             continue
         if name in COCKPITS:
             clear_scene()
