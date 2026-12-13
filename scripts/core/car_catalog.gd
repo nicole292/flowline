@@ -73,6 +73,14 @@ const FINISHES := [
 	["Pearl", 0.45, 0.22, 1.1, 1.0],
 ]
 
+## Liveries (cars only): [name, black roof, racing stripes].
+const LIVERIES := [
+	["None", 0.0, 0.0],
+	["Black roof", 1.0, 0.0],
+	["Stripes", 0.0, 1.0],
+	["Roof + stripes", 1.0, 1.0],
+]
+
 const RIMS := [
 	["Silver", Color(0.66, 0.67, 0.70), 1.0, 0.28], ["Gloss Black", Color(0.03, 0.03, 0.035), 0.4, 0.12],
 	["Gunmetal", Color(0.22, 0.23, 0.25), 1.0, 0.32], ["Bronze", Color(0.55, 0.37, 0.17), 1.0, 0.3],

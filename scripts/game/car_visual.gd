@@ -26,6 +26,7 @@ var _body: Node3D
 var _body_base := Transform3D.IDENTITY
 var _wheels: Array[Dictionary] = []   # {node, base, steer, sign}
 var _paint: ShaderMaterial
+static var _roof_cache := {}   # model id -> black-roof line height
 const PAINT_SHADER := preload("res://shaders/car_paint.gdshader")
 const FLAME_SHADER := preload("res://shaders/exhaust_flame.gdshader")
 var _flames: Array[ShaderMaterial] = []
@@ -183,6 +184,7 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 	add_child(_model)
 	_paint = ShaderMaterial.new()
 	_paint.shader = PAINT_SHADER
+	_paint.set_shader_parameter("roof_y", 99.0)
 	set_paint(paint)
 	_rim = (shared_material("Rim") as StandardMaterial3D).duplicate()
 	_apply_materials(_model)
@@ -192,6 +194,7 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 	length = aabb.size.z
 	width = aabb.size.x
 	height = aabb.end.y
+	_paint.set_shader_parameter("roof_y", _roof_line(id) if persistent_lights else 99.0)  # liveries: player car only
 	is_bike = _model.find_child("Wheel_F", true, false) != null
 	lean = 0.0
 	_stand = _model.find_child("Stand", true, false)
@@ -309,6 +312,35 @@ func paint_material() -> Material:
 
 func set_paint(c: Color) -> void:
 	_paint.set_shader_parameter("paint", c)
+	# Stripes: white on darker paint, black on light paint.
+	var lum := c.r * 0.3 + c.g * 0.59 + c.b * 0.11
+	_paint.set_shader_parameter("stripe_color", Color(0.03, 0.03, 0.035) if lum > 0.55 else Color(0.95, 0.95, 0.94))
+
+
+## Where a black-roof livery starts: just above the lowest window edge
+## (mesh space, as the paint shader sees it). Once per model.
+func _roof_line(id: String) -> float:
+	if _roof_cache.has(id):
+		return _roof_cache[id]
+	var low := INF
+	for mi in _model.find_children("*", "MeshInstance3D", true, false):
+		var g := mi as MeshInstance3D
+		for i in g.mesh.get_surface_count():
+			var src := g.mesh.surface_get_material(i)
+			if src == null or src.resource_name != "Glass":
+				continue
+			for v in g.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+				low = minf(low, (v as Vector3).y)
+	var y := low + 0.03 if low < INF else height * 0.74
+	_roof_cache[id] = y
+	return y
+
+
+## Black roof / racing stripes (CarCatalog.LIVERIES); bikes have none.
+func set_livery(index: int) -> void:
+	var l: Array = CarCatalog.LIVERIES[clampi(index, 0, CarCatalog.LIVERIES.size() - 1)]
+	_paint.set_shader_parameter("livery_roof", 0.0 if is_bike else l[1])
+	_paint.set_shader_parameter("livery_stripes", 0.0 if is_bike else l[2])
 
 
 ## A garage finish (CarCatalog.FINISHES): gloss, metallic, matte, pearl.

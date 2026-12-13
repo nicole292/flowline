@@ -86,6 +86,10 @@ func _ready() -> void:
 	_horn = _player("horn", "Sfx", true)
 	_pops = _player("pop_1", "Engine")
 	_pops.max_polyphony = 3
+	# Load every pop now: they play at random moments, and loading one from
+	# disk the first time it fired cost a ~70 ms frame mid-run.
+	for n in POP_SOUNDS:
+		_stream(n)
 	_gates[_horn] = [0.0, 0.0, -7.0]
 	_gates[_scrape] = [0.0, 0.0, 0.0]
 	_music = _player("music", "Music", true)

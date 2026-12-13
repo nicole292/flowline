@@ -11,6 +11,7 @@ const MAX_LEVEL := 5
 const PAINT_COST := 1500
 const RIM_COST := 800
 const FINISH_COST := 2500
+const LIVERY_COST := 2000
 
 
 ## Handling stats for a car with the given upgrade levels {cat: level}.

@@ -167,3 +167,17 @@ func test_bought_finish_stays_bought_after_restart() -> void:
 	t.check(l.choose_finish("vanta", 2) and l.cash == 0, "matte still owned after restart")
 	t.check(l.finish_index("vanta") == 2, "matte selected")
 	t.check(l.finish_index("kestrel") == 0, "other cars keep gloss")
+
+
+func test_bought_livery_stays_bought_after_restart() -> void:
+	var s := _fresh()
+	t.check(s.livery_index("vanta") == 0 and s.owns_livery("vanta", 0), "no livery is the free default")
+	s.cash = Progression.LIVERY_COST
+	t.check(s.choose_livery("vanta", 3) and s.cash == 0, "buy roof + stripes")
+	t.check(not s.choose_livery("vanta", 2), "stripes alone is a separate purchase")
+	t.check(s.save_to_disk(), "saved")
+	var l := SaveData.new()
+	l.path = PATH
+	t.check(l.load_from_disk(), "loaded")
+	t.check(l.livery_index("vanta") == 3, "livery kept")
+	t.check(l.choose_livery("vanta", 0) and l.choose_livery("vanta", 3) and l.cash == 0, "switching back is free")

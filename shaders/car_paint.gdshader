@@ -14,15 +14,34 @@ uniform float fresnel_min : hint_range(0.0, 1.0) = 0.07;  // head-on reflection 
 uniform float reflect_mul = 1.0;
 uniform float pearl : hint_range(0.0, 1.0) = 0.0;  // colour shifts toward a second hue at glancing angles
 
+// Liveries (player cars, garage): a gloss-black roof above roof_y and twin
+// racing stripes down the middle (|x| between 0.07 and 0.24 m), in car space.
+uniform float livery_roof = 0.0;
+uniform float livery_stripes = 0.0;
+uniform float roof_y = 1.0;
+uniform vec4 stripe_color : source_color = vec4(0.95, 0.95, 0.95, 1.0);
+varying vec3 car_pos;
+
 global uniform vec4 car_sky_top;
 global uniform vec4 car_sky_horizon;
 global uniform vec4 car_ground;
 global uniform float car_reflect;
 
+void vertex() {
+	car_pos = VERTEX;
+}
+
 void fragment() {
-	ALBEDO = paint.rgb * COLOR.rgb;
-	METALLIC = metallic;
-	ROUGHNESS = roughness;
+	vec3 base = paint.rgb;
+	float aa = fwidth(car_pos.x) + 0.002;
+	float ax = abs(car_pos.x);
+	float stripe = livery_stripes * smoothstep(0.07 - aa, 0.07 + aa, ax) * (1.0 - smoothstep(0.24 - aa, 0.24 + aa, ax));
+	base = mix(base, stripe_color.rgb, stripe);
+	float roof = livery_roof * smoothstep(roof_y - 0.01, roof_y + 0.01, car_pos.y);
+	base = mix(base, vec3(0.012, 0.012, 0.014), roof);
+	ALBEDO = base * COLOR.rgb;
+	METALLIC = mix(metallic, 0.3, roof);
+	ROUGHNESS = mix(roughness, 0.12, roof);
 
 	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 v = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);

@@ -28,6 +28,8 @@ var owned_paints := {}  # car id -> [indices]
 var owned_rims := {}    # car id -> [indices]
 var finishes := {}       # car id -> CarCatalog.FINISHES index (0 = gloss)
 var owned_finishes := {} # car id -> [indices]
+var liveries := {}       # car id -> CarCatalog.LIVERIES index (0 = none)
+var owned_liveries := {} # car id -> [indices]
 var missions: Array = []
 var mission_seq := 0
 var last_daily := ""
@@ -48,6 +50,7 @@ func to_dict() -> Dictionary:
 		"selected_car": selected_car, "plate": plate, "owned_cars": owned_cars, "upgrades": upgrades,
 		"paints": paints, "rims": rims, "owned_paints": owned_paints, "owned_rims": owned_rims,
 		"finishes": finishes, "owned_finishes": owned_finishes,
+		"liveries": liveries, "owned_liveries": owned_liveries,
 		"missions": missions, "mission_seq": mission_seq, "last_daily": last_daily,
 		"daily_streak": daily_streak, "last_mode": last_mode, "last_env": last_env, "settings": settings,
 	}
@@ -77,14 +80,14 @@ func from_dict(d: Dictionary) -> void:
 		owned_cars.append(STARTER)
 	if not owned_cars.has(selected_car):
 		selected_car = STARTER
-	for key in ["upgrades", "paints", "rims", "owned_paints", "owned_rims", "finishes", "owned_finishes"]:
+	for key in ["upgrades", "paints", "rims", "owned_paints", "owned_rims", "finishes", "owned_finishes", "liveries", "owned_liveries"]:
 		var v: Variant = d.get(key, {})
 		if v is Dictionary:
 			set(key, (v as Dictionary).duplicate(true))
 	# JSON brings every number back as a float (3 -> 3.0) and Array.has(3)
 	# does not match 3.0, so bought paints and rims looked unbought after a
 	# restart and were charged again. Store them as ints.
-	for key in ["owned_paints", "owned_rims", "owned_finishes"]:
+	for key in ["owned_paints", "owned_rims", "owned_finishes", "owned_liveries"]:
 		var d2: Dictionary = get(key)
 		for car in d2.keys():
 			var ints: Array = []
@@ -92,7 +95,7 @@ func from_dict(d: Dictionary) -> void:
 				if not ints.has(int(v)):
 					ints.append(int(v))
 			d2[car] = ints
-	for key in ["paints", "rims", "finishes"]:
+	for key in ["paints", "rims", "finishes", "liveries"]:
 		var d3: Dictionary = get(key)
 		for car in d3.keys():
 			d3[car] = int(d3[car])
@@ -250,6 +253,28 @@ func choose_finish(id: String, index: int) -> bool:
 		owned.append(index)
 		owned_finishes[id] = owned
 	finishes[id] = index
+	return true
+
+
+## Livery (none is free): buy once per car, then switch freely.
+func livery_index(id: String) -> int:
+	return clampi(int(liveries.get(id, 0)), 0, CarCatalog.LIVERIES.size() - 1)
+
+
+func owns_livery(id: String, index: int) -> bool:
+	return index == 0 or (owned_liveries.get(id, []) as Array).has(index)
+
+
+func choose_livery(id: String, index: int) -> bool:
+	if index < 0 or index >= CarCatalog.LIVERIES.size():
+		return false
+	if not owns_livery(id, index):
+		if not spend(Progression.LIVERY_COST):
+			return false
+		var owned: Array = owned_liveries.get(id, [])
+		owned.append(index)
+		owned_liveries[id] = owned
+	liveries[id] = index
 	return true
 
 
