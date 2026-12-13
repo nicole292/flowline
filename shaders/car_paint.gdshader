@@ -12,6 +12,7 @@ uniform float metallic : hint_range(0.0, 1.0) = 0.35;
 uniform float roughness : hint_range(0.0, 1.0) = 0.28;
 uniform float fresnel_min : hint_range(0.0, 1.0) = 0.07;  // head-on reflection (glass: more)
 uniform float reflect_mul = 1.0;
+uniform float pearl : hint_range(0.0, 1.0) = 0.0;  // colour shifts toward a second hue at glancing angles
 
 global uniform vec4 car_sky_top;
 global uniform vec4 car_sky_horizon;
@@ -34,6 +35,11 @@ void fragment() {
 	env += car_sky_horizon.rgb * 0.5 * (1.0 - smoothstep(0.0, 0.035, abs(h - 0.02)));
 
 	float nv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	// Pearl: the base colour slides toward a cooler, lighter hue at the edges,
+	// and the reflection picks up a faint rainbow tint.
+	float edge = pearl * (1.0 - nv);
+	ALBEDO = mix(ALBEDO, ALBEDO.brg * 0.5 + ALBEDO * 0.5 + vec3(0.06, 0.08, 0.12), edge);
+	env *= mix(vec3(1.0), vec3(0.9, 1.0, 1.25), pearl);
 	float fresnel = fresnel_min + (1.0 - fresnel_min) * pow(1.0 - nv, 5.0);
 	// Darker paint shows its reflection more (as real clear coat does).
 	float lum = dot(ALBEDO, vec3(0.3, 0.59, 0.11));

@@ -5,7 +5,7 @@ extends Control
 ## game what to show (car preview, camera framing) and when to start a run.
 
 signal play_requested(mode: String, env: String)
-signal preview_changed(car_id: String, paint: Color, rim: int)
+signal preview_changed(car_id: String, paint: Color, rim: int, finish: int)
 signal screen_changed(screen: String)
 signal settings_changed
 signal clicked
@@ -47,6 +47,7 @@ var _g := {}
 var _g_tab := "upgrade"
 var _pending_paint := -2
 var _pending_rim := -1
+var _pending_finish := -1
 
 var _missions_box: VBoxContainer
 var _daily_box: VBoxContainer
@@ -481,6 +482,7 @@ func _browse(step: int) -> void:
 	_gi = posmod(_gi + step, CarCatalog.PLAYER_CARS.size())
 	_pending_paint = -2
 	_pending_rim = -1
+	_pending_finish = -1
 	_refresh_garage()
 
 
@@ -488,7 +490,8 @@ func _preview() -> void:
 	var id: String = _car()["id"]
 	var paint_i := _pending_paint if _pending_paint > -2 else save.paint_index(id)
 	var rim_i := _pending_rim if _pending_rim >= 0 else save.rim_index(id)
-	preview_changed.emit(id, CarCatalog.paint_for(id, paint_i), rim_i)
+	var fin_i := _pending_finish if _pending_finish >= 0 else save.finish_index(id)
+	preview_changed.emit(id, CarCatalog.paint_for(id, paint_i), rim_i, fin_i)
 
 
 func _refresh_garage() -> void:
@@ -614,6 +617,7 @@ func _fill_swatches(tab: VBoxContainer, id: String, paint: bool) -> void:
 				save.save_to_disk()
 				_pending_paint = -2
 				_pending_rim = -1
+				_pending_finish = -1
 			_refresh_garage())
 		grid.add_child(b)
 	tab.add_child(grid)
@@ -623,6 +627,31 @@ func _fill_swatches(tab: VBoxContainer, id: String, paint: bool) -> void:
 			name = e[1]
 	var cost := Progression.PAINT_COST if paint else Progression.RIM_COST
 	tab.add_child(_label("%s  ·  NEW $ %s" % [name.to_upper(), UiTheme.money(cost)], "Caption", 15))
+	if paint:
+		_fill_finishes(tab, id)
+
+
+## Paint finish chips under the colours: GLOSS (free), METALLIC, MATTE,
+## PEARL. Tapping one previews it; an unbought one is bought with the
+## action button, like paints.
+func _fill_finishes(tab: VBoxContainer, id: String) -> void:
+	var current := _pending_finish if _pending_finish >= 0 else save.finish_index(id)
+	var row := _segment(tab)
+	var group := ButtonGroup.new()
+	for i in CarCatalog.FINISHES.size():
+		var have := save.owns_finish(id, i)
+		var label := String(CarCatalog.FINISHES[i][0]).to_upper()
+		var b := _chip(label if have else label + "  $", group, func():
+			if have and save.owned_cars.has(id):
+				save.choose_finish(id, i)
+				save.save_to_disk()
+				_pending_finish = -1
+			else:
+				_pending_finish = i
+			_refresh_garage())
+		b.button_pressed = i == current
+		row.add_child(b)
+	tab.add_child(_label("FINISH  ·  NEW $ %s" % UiTheme.money(Progression.FINISH_COST), "Caption", 15))
 
 
 func _refresh_action() -> void:
@@ -635,6 +664,9 @@ func _refresh_action() -> void:
 	if owned and _pending_paint > -2 and not (save.owned_paints.get(id, []) as Array).has(_pending_paint) and _pending_paint != -1:
 		b.text = "BUY PAINT  ·  $ " + UiTheme.money(Progression.PAINT_COST)
 		b.disabled = save.cash < Progression.PAINT_COST
+	elif owned and _pending_finish >= 0 and not save.owns_finish(id, _pending_finish):
+		b.text = "BUY FINISH  ·  $ " + UiTheme.money(Progression.FINISH_COST)
+		b.disabled = save.cash < Progression.FINISH_COST
 	elif owned and _pending_rim >= 0 and not (save.owned_rims.get(id, [0]) as Array).has(_pending_rim):
 		b.text = "BUY RIMS  ·  $ " + UiTheme.money(Progression.RIM_COST)
 		b.disabled = save.cash < Progression.RIM_COST
@@ -694,10 +726,15 @@ func _garage_action() -> void:
 		if save.choose_paint(id, _pending_paint):
 			toast("NEW PAINT", UiTheme.GOOD)
 		_pending_paint = -2
+	elif owned and _pending_finish >= 0:
+		if save.choose_finish(id, _pending_finish):
+			toast("NEW FINISH", UiTheme.GOOD)
+		_pending_finish = -1
 	elif owned and _pending_rim >= 0:
 		if save.choose_rim(id, _pending_rim):
 			toast("NEW RIMS", UiTheme.GOOD)
 		_pending_rim = -1
+		_pending_finish = -1
 	elif not owned:
 		if save.buy_car(id):
 			save.selected_car = id
@@ -917,6 +954,7 @@ func show_screen(name: String) -> void:
 		_gi = CarCatalog.index_of(save.selected_car)
 		_pending_paint = -2
 		_pending_rim = -1
+		_pending_finish = -1
 	_current = name
 	for k in _screens:
 		(_screens[k] as Control).visible = k == name
@@ -946,7 +984,7 @@ func show_screen(name: String) -> void:
 
 func _preview_selected() -> void:
 	var id := save.selected_car
-	preview_changed.emit(id, CarCatalog.paint_for(id, save.paint_index(id)), save.rim_index(id))
+	preview_changed.emit(id, CarCatalog.paint_for(id, save.paint_index(id)), save.rim_index(id), save.finish_index(id))
 
 
 func _go_back() -> void:

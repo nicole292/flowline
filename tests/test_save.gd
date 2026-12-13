@@ -151,3 +151,19 @@ func test_bought_paint_and_rim_stay_bought_after_restart() -> void:
 	t.check(l.choose_rim("vanta", 2), "pick rim 2 again")
 	t.check(l.cash == cash, "no charge for colours already bought (cash %d -> %d)" % [cash, l.cash])
 	t.check(l.paint_index("vanta") == 3, "paint 3 selected")
+
+
+func test_bought_finish_stays_bought_after_restart() -> void:
+	var s := _fresh()
+	t.check(s.finish_index("vanta") == 0 and s.owns_finish("vanta", 0), "gloss is the free default")
+	t.check(not s.choose_finish("vanta", 2), "matte needs cash")
+	s.cash = Progression.FINISH_COST
+	t.check(s.choose_finish("vanta", 2) and s.cash == 0, "buy matte")
+	t.check(s.choose_finish("vanta", 0), "back to gloss for free")
+	t.check(s.save_to_disk(), "saved")
+	var l := SaveData.new()
+	l.path = PATH
+	t.check(l.load_from_disk(), "loaded")
+	t.check(l.choose_finish("vanta", 2) and l.cash == 0, "matte still owned after restart")
+	t.check(l.finish_index("vanta") == 2, "matte selected")
+	t.check(l.finish_index("kestrel") == 0, "other cars keep gloss")

@@ -64,6 +64,15 @@ const PAINTS := [
 	["Teal Pearl", Color(0.03, 0.42, 0.45)], ["Copper", Color(0.55, 0.25, 0.12)],
 ]
 
+## Paint finishes: [name, metallic, roughness, reflection, pearl].
+## GLOSS is every car's factory finish; the others are bought per car.
+const FINISHES := [
+	["Gloss", 0.35, 0.28, 1.0, 0.0],
+	["Metallic", 0.8, 0.3, 1.15, 0.0],
+	["Matte", 0.0, 0.75, 0.12, 0.0],
+	["Pearl", 0.45, 0.22, 1.1, 1.0],
+]
+
 const RIMS := [
 	["Silver", Color(0.66, 0.67, 0.70), 1.0, 0.28], ["Gloss Black", Color(0.03, 0.03, 0.035), 0.4, 0.12],
 	["Gunmetal", Color(0.22, 0.23, 0.25), 1.0, 0.32], ["Bronze", Color(0.55, 0.37, 0.17), 1.0, 0.3],

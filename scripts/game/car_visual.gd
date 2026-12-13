@@ -311,6 +311,15 @@ func set_paint(c: Color) -> void:
 	_paint.set_shader_parameter("paint", c)
 
 
+## A garage finish (CarCatalog.FINISHES): gloss, metallic, matte, pearl.
+func set_paint_finish(index: int) -> void:
+	var f: Array = CarCatalog.FINISHES[clampi(index, 0, CarCatalog.FINISHES.size() - 1)]
+	_paint.set_shader_parameter("metallic", f[1])
+	_paint.set_shader_parameter("roughness", f[2])
+	_paint.set_shader_parameter("reflect_mul", f[3])
+	_paint.set_shader_parameter("pearl", f[4])
+
+
 ## Solid (low metallic, a bit rougher) to metallic paint.
 func set_finish(metal: float, rough: float) -> void:
 	_paint.set_shader_parameter("metallic", metal)

@@ -10,6 +10,7 @@ const UPGRADE_NAMES := {"speed": "Top speed", "accel": "Acceleration",
 const MAX_LEVEL := 5
 const PAINT_COST := 1500
 const RIM_COST := 800
+const FINISH_COST := 2500
 
 
 ## Handling stats for a car with the given upgrade levels {cat: level}.

@@ -18,6 +18,7 @@ extends Node3D
 ##   --menu            count time (for shots) while in the menu
 ##   --cam=VIEW        near | top | cockpit for this session (not saved)
 ##   --paint=N         garage: preview paint swatch N (with --screen=garage)
+##   --finish=N        garage: PAINT tab, preview finish N (gloss metallic matte pearl)
 ##   --wreck-at=M      first crash site after M metres (default 900)
 ##   --steer=MODE      buttons (arrows) | wheel | tilt (GYRO) steering
 ##   --no-hud          hide all 2D UI (clean shots for store graphics)
@@ -291,6 +292,10 @@ func _ready() -> void:
 		if _args.has("paint"):  # harness: preview a paint swatch in the garage
 			menu._pending_paint = int(_args["paint"])
 			menu._preview()
+		if _args.has("finish"):  # harness: preview a paint finish on the garage's PAINT tab
+			menu._g_tab = "paint"
+			menu._pending_finish = int(_args["finish"])
+			menu._refresh_garage()
 	if _args.has("play") or _args.has("autopilot"):
 		start_run.call_deferred(_args.get("mode", save.last_mode), _args.get("env", "day"))
 
@@ -443,13 +448,14 @@ static func ui_width_units(win: Vector2) -> float:
 
 
 ## Loads (or recolours) the car shown in the menu and driven in a run.
-func _show_car(id: String, paint: Color, rim: int) -> void:
+func _show_car(id: String, paint: Color, rim: int, finish := -1) -> void:
 	if _loaded_car != id:
 		player_view.setup(id, paint)
 		_loaded_car = id
 		cockpit.build(player_view.is_bike, player_view.paint_material())
 	player_view.set_paint(paint)
 	player_view.set_rim(rim)
+	player_view.set_paint_finish(finish if finish >= 0 else save.finish_index(id))
 	player_view.set_plate(save.plate)
 	# Bikes are shown closer (_menu_camera): a smaller turntable.
 	var ts := 0.72 if player_view.is_bike else 1.0
