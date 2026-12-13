@@ -1,0 +1,557 @@
+"""Turns a downloaded CC0 car model (mint.gg: one textured mesh) into a FLOWLINE car.
+
+    blender -b -P tools/blender/import_mint.py -- --only zenith
+
+Source GLBs live outside the repo in ../flowline_raw/mint/ (CC0 1.0 Universal,
+https://mint.gg/free-3d-models/<slug>). For each car this:
+  * turns it to face +Y (the game's forward) and scales it to the car's real length;
+  * cuts the four wheels out by geometry (Wheel_FL/FR/RL/RR, origin at the hub) so
+    the game can spin and steer them;
+  * shrinks the texture to 1024 px and writes a mask texture beside the model,
+    assets/vehicles/<id>_mask.png, per texel: R paint, G glass, B rim, A lamp.
+    The car paint shader (shaders/car_paint.gdshader, textured mode) paints the
+    R texels in the garage colour with clear coat, turns G texels into glossy
+    glass, tints B texels with the rim colour and lights A texels with the brake
+    lights / headlights. Everything else keeps the original texture (grilles,
+    vents, badges, lamp detail).
+Body and wheels share one material, "PaintTex", so a car is one material.
+"""
+import bpy
+import bmesh
+import math
+import os
+import sys
+
+import numpy as np
+from mathutils import Vector, Matrix
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_cars as bc   # the game's own wheels: spoked rims (garage rim colours), tyres, brakes
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+RAW = os.path.join(ROOT, "..", "flowline_raw", "mint")
+OUT_DIR = os.path.join(ROOT, "assets", "vehicles")
+PREVIEW_DIR = os.path.join(ROOT, "previews")
+TEX = 1024
+
+# id: source file, real length (m), the body colour as it is in the texture
+# (display values 0..1; found automatically unless "paint" is given), how far a
+# texel may be from it and still be paint.
+CARS = {
+    # pipes: exhaust tips as fractions of the half width (flames come out of them),
+    # pipe_z / plate_z: their heights (m); spokes / twin_spokes: the game wheels' style.
+    "vanta": dict(src="red-sports-car.glb", L=4.48, W=2.12, spokes=5, twin_spokes=True, pipes=[-0.55, 0.55]),
+    "kestrel": dict(src="red-hot-hatchback.glb", L=4.06, W=2.02, spokes=6, pipes=[0.55]),
+    "meridian": dict(src="drift-sedan.glb", L=4.86, wheel_slack=0.07, W=2.09, spokes=10, pipes=[-0.62, -0.5, 0.5, 0.62]),
+    "brute": dict(src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6]),
+    "ronin": dict(src="1990s-tuner-coupe.glb", L=4.45, W=2.15, paint=(0.40, 0.56, 0.80), spokes=6, twin_spokes=True,
+                  pipes=[-0.08, 0.08]),
+    "halcyon": dict(src="grand-tourer-coupe.glb", L=4.76, W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6]),
+    "solstice": dict(src="purple-sports-car.glb", L=4.56, W=2.22, spokes=10, pipes=[-0.5, 0.5]),
+    "vortex": dict(src="green-sports-car.glb", L=4.72, W=2.28, spokes=6, twin_spokes=True, pipes=[-0.1, 0.1]),
+    "zenith": dict(src="blue-sports-car.glb", L=4.92, W=2.26, paint=(0.21, 0.28, 0.54), spokes=10, pipes=[]),
+}
+
+# face label bits, rasterised into texture space
+HUB, TYRE, UPPER, REAR, FRONT, BODY = 1, 2, 4, 8, 16, 32
+
+
+def clear():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def base_image(mat):
+    for n in mat.node_tree.nodes:
+        if n.type == "TEX_IMAGE" and n.image:
+            if any(l.to_socket.name == "Base Color" for l in mat.node_tree.links if l.from_node == n):
+                return n.image
+    return None
+
+
+def import_car(cfg):
+    bpy.ops.import_scene.gltf(filepath=os.path.join(RAW, cfg["src"]))
+    meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in meshes:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    if len(meshes) > 1:
+        bpy.ops.object.join()
+    body = bpy.context.view_layer.objects.active
+    bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    for o in list(bpy.context.scene.objects):
+        if o != body:
+            bpy.data.objects.remove(o, do_unlink=True)
+    me = body.data
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    mn, mx = co.min(0), co.max(0)
+    s = cfg["L"] / (mx[1] - mn[1])
+    # match the car's width in the game (collisions use the model's width, mirrors and all)
+    sx = cfg["W"] / ((mx[0] - mn[0]) * s) if cfg.get("W") else 1.0
+    # Mint models point their nose down -Y; the game's cars point +Y.
+    centre = Vector(((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, mn[2]))
+    me.transform(Matrix.Rotation(math.pi, 4, "Z") @ Matrix.Diagonal((s * sx, s, s, 1.0)) @ Matrix.Translation(-centre))
+    print("width scale %.2f" % sx)
+    me.update()
+    body.name = "Body"
+    cut = cfg.get("cut_tail")   # (metres from the tail, below this height): e.g. a drag car's wheelie bar
+    if cut:
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        y_min = min(v.co.y for v in bm.verts)
+        gone = [f for f in bm.faces if f.calc_center_median().y < y_min + cut[0]
+                and f.calc_center_median().z < cut[1]]
+        bmesh.ops.delete(bm, geom=gone, context="FACES")
+        loose = [v for v in bm.verts if not v.link_faces]
+        bmesh.ops.delete(bm, geom=loose, context="VERTS")
+        bm.to_mesh(me)
+        bm.free()
+        me.update()
+        print("cut %d tail faces" % len(gone))
+    return body
+
+
+def find_wheels(me):
+    """Hubs from the four ground-contact patches; radius from the tread normals:
+    a tread point at height z whose normal tips down by nz lies on a circle of
+    radius z / (1 + nz) whose centre is r above the ground."""
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    nr = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("normal", nr)
+    nr = nr.reshape(-1, 3)
+    hw = np.abs(co[:, 0]).max()
+    low = (co[:, 2] < 0.05) & (np.abs(co[:, 0]) > 0.55 * hw)   # tyres are outboard; skirts and diffusers are not
+    wheels = {}
+    for name, sy, sx in (("Wheel_FL", 1, -1), ("Wheel_FR", 1, 1), ("Wheel_RL", -1, -1), ("Wheel_RR", -1, 1)):
+        q = low & (co[:, 0] * sx > 0) & (co[:, 1] * sy > 0)
+        if q.sum() < 10:
+            raise RuntimeError("no ground contact at " + name)
+        y0, y1 = co[q, 1].min(), co[q, 1].max()
+        x_in, x_out = np.abs(co[q, 0]).min(), np.abs(co[q, 0]).max()
+        yc = (y0 + y1) / 2
+        band = (np.abs(co[:, 0]) > x_in) & (np.abs(co[:, 0]) < x_out) & (co[:, 0] * sx > 0) \
+            & (np.abs(co[:, 1] - yc) < 0.6) & (co[:, 2] > 0.05) & (co[:, 2] < 0.32) \
+            & (np.abs(nr[:, 0]) < 0.3) & (nr[:, 2] > -0.92) & (nr[:, 2] < -0.25)
+        est = co[band, 2] / (1.0 + nr[band, 2])
+        est = est[(est > 0.22) & (est < 0.5)]
+        r = float(np.median(est)) if len(est) > 5 else (y1 - y0) * 0.9
+        wheels[name] = dict(c=Vector((sx * (x_in + x_out) / 2, yc, r)), r=r, sx=sx,
+                            x_in=x_in - 0.03, x_out=x_out + 0.03)
+        print("%s centre=(%.2f %.2f %.2f) r=%.3f" % (name, sx * (x_in + x_out) / 2, yc, r, r))
+    for a, b in (("Wheel_FL", "Wheel_FR"), ("Wheel_RL", "Wheel_RR")):   # one size per axle, mirrored
+        r = (wheels[a]["r"] + wheels[b]["r"]) / 2
+        y = (wheels[a]["c"].y + wheels[b]["c"].y) / 2
+        x = (abs(wheels[a]["c"].x) + abs(wheels[b]["c"].x)) / 2
+        for n in (a, b):
+            w = wheels[n]
+            w["r"] = r
+            w["c"] = Vector((w["sx"] * x, y, r))
+    return wheels
+
+
+def wheel_of(face_verts, centre, wheels, slack=0.0):
+    """Which wheel a face belongs to (all its corners inside the wheel's drum);
+    slack widens the drum for cambered / poked-out wheels."""
+    for n, w in wheels.items():
+        if centre.x * w["sx"] <= 0:
+            continue
+        if all(math.hypot(v.y - w["c"].y, v.z - w["c"].z) <= w["r"] * 1.03 + 0.01 + slack
+               and w["x_in"] - slack < abs(v.x) < w["x_out"] + slack for v in face_verts):
+            return n
+    return None
+
+
+def face_labels(me, wheels, slack=0.0):
+    H = max(v.co.z for v in me.vertices)
+    ys = [v.co.y for v in me.vertices]
+    y_min, y_max = min(ys), max(ys)
+    labels = np.zeros(len(me.polygons), dtype=np.int32)
+    owner = [None] * len(me.polygons)
+    for p in me.polygons:
+        vs = [me.vertices[i].co for i in p.vertices]
+        c = p.center
+        w = wheel_of(vs, c, wheels, slack)
+        if w:
+            owner[p.index] = w
+            d = math.hypot(c.y - wheels[w]["c"].y, c.z - wheels[w]["c"].z)
+            labels[p.index] = HUB if d < wheels[w]["r"] * 0.72 else TYRE
+            continue
+        b = BODY
+        if c.z > 0.55 * H:
+            b |= UPPER
+        if c.y < y_min + 0.55 and p.normal.y < 0.2:
+            b |= REAR
+        if c.y > y_max - 0.65 and p.normal.y > -0.2:
+            b |= FRONT
+        labels[p.index] = b
+    return labels, owner
+
+
+def rasterise(me, labels):
+    """Each face's label bits painted over its UV triangle(s), TEX x TEX."""
+    out = np.zeros((TEX, TEX), dtype=np.int32)
+    uv = me.uv_layers.active.data
+    for p in me.polygons:
+        pts = [uv[li].uv for li in p.loop_indices]
+        lab = labels[p.index]
+        for k in range(1, len(pts) - 1):
+            tri = np.array([[pts[0].x, pts[0].y], [pts[k].x, pts[k].y], [pts[k + 1].x, pts[k + 1].y]]) % 1.0
+            tri *= TEX
+            x0, y0 = np.floor(tri.min(0)).astype(int)
+            x1, y1 = np.ceil(tri.max(0)).astype(int)
+            x0, y0 = max(x0, 0), max(y0, 0)
+            x1, y1 = min(x1, TEX - 1), min(y1, TEX - 1)
+            if x1 < x0 or y1 < y0:
+                continue
+            gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+            (ax, ay), (bx, by), (cx, cy) = tri
+            den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+            if abs(den) < 1e-9:
+                continue
+            l1 = ((by - cy) * (gx - cx) + (cx - bx) * (gy - cy)) / den
+            l2 = ((cy - ay) * (gx - cx) + (ax - cx) * (gy - cy)) / den
+            inside = (l1 >= -0.02) & (l2 >= -0.02) & (1 - l1 - l2 >= -0.02)
+            block = out[y0:y1 + 1, x0:x1 + 1]
+            block[inside] |= lab
+    # grow labels into empty texels (UV seams, mip bleeding), never over others
+    for _ in range(3):
+        empty = out == 0
+        grown = out.copy()
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            grown = np.where(empty & (grown == 0), np.roll(np.roll(out, dy, 0), dx, 1), grown)
+        out = grown
+    return out
+
+
+def shrink(px):
+    h, w = px.shape[:2]
+    f = h // TEX
+    return px.reshape(TEX, f, TEX, f, -1).mean((1, 3)) if f > 1 else px
+
+
+def grow(b):
+    """Boolean 3x3 dilation."""
+    out = b.copy()
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+        out |= np.roll(np.roll(b, dy, 0), dx, 1)
+    return out
+
+
+def smooth(m):
+    """3x3 box blur: soft mask edges, no stair steps."""
+    acc = np.zeros_like(m)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            acc += np.roll(np.roll(m, dy, 0), dx, 1)
+    return acc / 9.0
+
+
+def make_textures(name, img, lab, cfg):
+    w, h = img.size
+    px = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)   # 8-bit image: display (sRGB) values 0..1
+    rgb = shrink(px.reshape(h, w, 4))[:, :, :3]
+    mx, mn = rgb.max(2), rgb.min(2)
+    sat = (mx - mn) / np.maximum(mx, 1e-3)
+    lum = rgb @ np.array([0.3, 0.59, 0.11])
+    # the body colour: the most common colour on the lower body (not wheels, not glass)
+    body = ((lab & BODY) > 0) & ((lab & UPPER) == 0) & (lum > 0.15)
+    q = np.floor(rgb[body] * 12).astype(int)
+    keys = q[:, 0] * 144 + q[:, 1] * 12 + q[:, 2]
+    mode = np.bincount(keys).argmax()
+    ref = rgb[body][keys == mode].mean(0)
+    colourful = body & (sat > 0.35) & (mx > 0.18)
+    if colourful.sum() > 0.15 * body.sum():   # a coloured car: its most common clear colour
+        qc = np.floor(rgb[colourful] * 12).astype(int)
+        kc = qc[:, 0] * 144 + qc[:, 1] * 12 + qc[:, 2]
+        ref = rgb[colourful][kc == np.bincount(kc).argmax()].mean(0)
+    if cfg.get("paint"):
+        ref = np.array(cfg["paint"])
+    print("paint ref", np.round(ref, 3), "share of lower body %.2f" % ((keys == mode).mean()))
+    allb = ((lab & BODY) > 0)
+    qa = np.floor(rgb[allb] * 12).astype(int)
+    ka = qa[:, 0] * 144 + qa[:, 1] * 12 + qa[:, 2]
+    cnt = np.bincount(ka)
+    for k in np.argsort(cnt)[::-1][:6]:
+        print("  cluster", np.round(rgb[allb][ka == k].mean(0), 3), "share %.2f" % (cnt[k] / len(ka)))
+    dist = np.linalg.norm(rgb - ref, axis=2)
+    ref_max, ref_min = ref.max(), ref.min()
+    ref_sat = (ref_max - ref_min) / max(ref_max, 1e-3)
+
+    def hue(c):
+        r, g, b = c[..., 0], c[..., 1], c[..., 2]
+        m, n = c.max(-1), c.min(-1)
+        d = np.maximum(m - n, 1e-5)
+        h = np.where(m == r, ((g - b) / d) % 6, np.where(m == g, (b - r) / d + 2, (r - g) / d + 4))
+        return h / 6.0
+    wheel = (lab & (HUB | TYRE)) > 0
+    tol = cfg.get("tol", 0.2)
+    if ref_sat > 0.3:   # a coloured car: paint is "this hue, clearly coloured" (smudges, shade and all)
+        dh = np.abs(hue(rgb) - float(hue(ref)))
+        dh = np.minimum(dh, 1 - dh)
+        paint = np.clip((0.07 - dh) / 0.03, 0, 1) * np.clip((sat - 0.45 * ref_sat) / (0.15 * ref_sat), 0, 1) \
+            * (mx > 0.08) * ~wheel
+        # light, greyish smudges (baked highlights) inside painted panels: paint them too
+        closed = paint > 0.5
+        for _ in range(8):
+            closed = grow(closed)
+        for _ in range(8):
+            closed = ~grow(~closed)
+        smudge = closed & (sat < 0.35) & (mx > 0.25) & ~wheel
+        paint = np.maximum(paint, smudge.astype(np.float32))
+    else:   # white / grey / black car: close to the colour itself
+        paint = np.clip((tol - dist) / (0.35 * tol), 0, 1) * ~wheel
+    glassy = ((sat < 0.45) & (mx > 0.04) & (mx < 0.6)) | ((sat < 0.15) & (mx < 0.85))
+    glass = (((lab & UPPER) > 0) & glassy & ~wheel).astype(np.float32) * (1 - paint)
+    rim = (((lab & HUB) > 0) & (lum > 0.25)).astype(np.float32)
+    red = (rgb[:, :, 0] > 0.2) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 2])
+    white = (mn > 0.72) & (dist > tol)
+    lamp = ((((lab & REAR) > 0) & red) | (((lab & FRONT) > 0) & white)).astype(np.float32) * (paint < 0.05)
+    paint, glass, rim, lamp = smooth(paint), smooth(glass), smooth(rim), smooth(lamp)
+    # painted texels keep only their light/shade (as grey) for the shader to tint
+    ref_l = float(ref @ np.array([0.3, 0.59, 0.11]))
+    shade = np.clip(lum / max(ref_l, 0.05), 0.6, 1.2)[:, :, None] * 0.5
+    rgb = rgb * (1 - paint[:, :, None]) + shade * paint[:, :, None]
+    print("mask cover: paint %.2f glass %.2f rim %.3f lamp %.3f" % (
+        paint.mean(), glass.mean(), rim.mean(), lamp.mean()))
+    base = bpy.data.images.new(name + "_base", TEX, TEX, alpha=False)
+    base.pixels.foreach_set(np.dstack([rgb, np.ones((TEX, TEX))]).astype(np.float32).ravel())
+    mask = bpy.data.images.new(name + "_mask", TEX, TEX, alpha=True)
+    mask.colorspace_settings.name = "Non-Color"
+    mask.pixels.foreach_set(np.dstack([paint, glass, rim, lamp]).astype(np.float32).ravel())
+    mask.filepath_raw = os.path.join(OUT_DIR, name + "_mask.png")
+    mask.file_format = "PNG"
+    mask.save()
+    base.filepath_raw = os.path.join(bpy.app.tempdir, name + "_base.png")
+    base.file_format = "PNG"
+    base.save()
+    return base, mask
+
+
+def paint_tex_material(base):
+    m = bpy.data.materials.new("PaintTex")
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    t = nt.nodes.new("ShaderNodeTexImage")
+    t.image = base
+    nt.links.new(t.outputs["Color"], b.inputs["Base Color"])
+    b.inputs["Roughness"].default_value = 0.5
+    return m
+
+
+def smooth_body(body, passes):
+    """The generated surfaces are a little lumpy, which glossy paint shows as wobbly
+    reflections: a few volume-preserving Laplacian passes even them out."""
+    if passes <= 0:
+        return
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    for _ in range(passes):
+        bmesh.ops.smooth_laplacian_vert(bm, verts=bm.verts, lambda_factor=0.4, lambda_border=0.0,
+                                        use_x=True, use_y=True, use_z=True, preserve_volume=True)
+    bm.to_mesh(body.data)
+    bm.free()
+    body.data.update()
+
+
+def add_extras(body, cfg):
+    """A number plate on the tail (the game writes the player's text on it) and
+    exhaust tips (the player car's flames come out of them)."""
+    mats = bc.materials_for((0.6, 0.6, 0.6))
+    surf = bc.Surface(body)
+    me = body.data
+    hw = max(abs(v.co.x) for v in me.vertices)
+    mb = bc.MeshBuilder()
+    z = cfg.get("plate_z", 0.45)
+    y = surf.y_extent(0.0, z, False)
+    if y is not None:
+        mb.box((0, y - 0.004, z), (0.53, 0.012, 0.125), "Trim")
+        mb.box((0, y - 0.009, z), (0.50, 0.008, 0.105), "Plate")
+    if mb.faces:
+        d = mb.build("Details", mats, smooth=False)
+        d.parent = body
+    pz = cfg.get("pipe_z", 0.26)
+    for e, fx in enumerate(cfg.get("pipes", [])):
+        x = fx * hw
+        y = surf.y_extent(x, pz, False)
+        if y is None:
+            continue
+        rad = 0.045
+        prof = [(rad - 0.007, 0.0), (rad, 0.0), (rad, -0.12), (rad - 0.007, -0.12)]
+        sub = bc.MeshBuilder()
+        sub.revolve(prof, 16, "Chrome")
+        pipe = sub.build("Exhaust%d" % e, mats)
+        pipe.rotation_euler = (0, 0, math.pi / 2)
+        pipe.location = (x, y + 0.03, pz)
+        pipe.parent = body
+
+
+def game_wheels(wheels, cfg):
+    """Replaces the model's flat wheels with the game's: same hub and size."""
+    mats = bc.materials_for((0.6, 0.6, 0.6))
+    objs = {}
+    for n, w in wheels.items():
+        width = float(np.clip((w["x_out"] - w["x_in"] - 0.06) * 0.92, 0.22, 0.34))
+        sp = bc.spec(wr=w["r"] / 1.06, tw=width, rim=cfg.get("rim", 0.74), spokes=cfg.get("spokes", 10),
+                     twin_spokes=cfg.get("twin_spokes", False), kit=True)
+        objs[n] = bc.build_wheel(sp, n, w["c"], mats)
+    return objs
+
+
+def split_wheels(body, owner, wheels, mat):
+    """Moves each wheel's faces into its own object with the origin at the hub."""
+    me = body.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    uv_src = bm.loops.layers.uv.active
+    objs = {}
+    gone = []
+    for n, w in wheels.items():
+        faces = [bm.faces[i] for i, o in enumerate(owner) if o == n]
+        gone += faces
+        nm = bmesh.new()
+        uvl = nm.loops.layers.uv.new("UVMap")
+        vmap = {}
+        for f in faces:
+            vs = []
+            for v in f.verts:
+                if v not in vmap:
+                    vmap[v] = nm.verts.new(v.co - w["c"])
+                vs.append(vmap[v])
+            try:
+                nf = nm.faces.new(vs)
+            except ValueError:
+                continue
+            for a, b in zip(f.loops, nf.loops):
+                b[uvl].uv = a[uv_src].uv
+            nf.smooth = f.smooth
+        wm = bpy.data.meshes.new(n)
+        nm.to_mesh(wm)
+        nm.free()
+        wm.materials.append(mat)
+        o = bpy.data.objects.new(n, wm)
+        o.location = w["c"]
+        bpy.context.scene.collection.objects.link(o)
+        objs[n] = o
+    bmesh.ops.delete(bm, geom=gone, context="FACES")
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.clear()
+    me.materials.append(mat)
+    for p in me.polygons:
+        p.material_index = 0
+    me.update()
+    return objs
+
+
+def preview_material(mat, mask, paint):
+    """Blender-only look of the game shader: tint the R texels with a paint colour."""
+    nt = mat.node_tree
+    b = nt.nodes["Principled BSDF"]
+    t = [n for n in nt.nodes if n.type == "TEX_IMAGE"][0]
+    mt = nt.nodes.new("ShaderNodeTexImage")
+    mt.image = mask
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(mt.outputs["Color"], sep.inputs["Color"])
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs["B"].default_value = (*paint, 1)
+    nt.links.new(sep.outputs["Red"], mix.inputs["Factor"])
+    nt.links.new(t.outputs["Color"], mix.inputs["A"])
+    mix2 = nt.nodes.new("ShaderNodeMix")
+    mix2.data_type = "RGBA"
+    mix2.inputs["B"].default_value = (0.01, 0.012, 0.015, 1)
+    nt.links.new(sep.outputs["Green"], mix2.inputs["Factor"])
+    nt.links.new(mix.outputs["Result"], mix2.inputs["A"])
+    nt.links.new(mix2.outputs["Result"], b.inputs["Base Color"])
+    b.inputs["Roughness"].default_value = 0.25
+    b.inputs["Metallic"].default_value = 0.3
+
+
+def render_previews(name, L):
+    sc = bpy.context.scene
+    sc.render.engine = "BLENDER_EEVEE_NEXT"
+    sc.render.resolution_x, sc.render.resolution_y = 960, 540
+    world = bpy.data.worlds.new("W")
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs[0].default_value = (0.55, 0.62, 0.75, 1)
+    sc.world = world
+    bpy.ops.mesh.primitive_plane_add(size=60)
+    g = bpy.data.materials.new("Ground")
+    g.use_nodes = True
+    g.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.12, 0.12, 0.13, 1)
+    bpy.context.active_object.data.materials.append(g)
+    sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
+    sun.data.energy = 3.0
+    sun.rotation_euler = (math.radians(50), 0, math.radians(35))
+    sc.collection.objects.link(sun)
+    cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+    cam.data.lens = 50
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    d = L * 1.45
+    shots = [("front", 35, 1.6), ("rear", 200, 1.6)]
+    if "--side" in sys.argv:
+        shots += [("side", 90, 0.8), ("high", 30, 2.9)]
+    for shot, ang, z in shots:
+        a = math.radians(ang)
+        cam.location = (d * math.sin(a), d * math.cos(a), z)
+        cam.rotation_euler = (Vector((0, 0, 0.55)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+        sc.render.filepath = os.path.join(PREVIEW_DIR, "%s_%s.png" % (name, shot))
+        bpy.ops.render.render(write_still=True)
+    cam.location = (0, -L * 1.6, 2.3)
+    cam.rotation_euler = (Vector((0, 0, 0.5)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+    sc.render.filepath = os.path.join(PREVIEW_DIR, "%s_chase.png" % name)
+    bpy.ops.render.render(write_still=True)
+
+
+def build(name, cfg):
+    clear()
+    body = import_car(cfg)
+    me = body.data
+    src_img = base_image(me.materials[0])
+    wheels = find_wheels(me)
+    labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0))
+    lab = rasterise(me, labels)
+    base, mask = make_textures(name, src_img, lab, cfg)
+    mat = paint_tex_material(base)
+    split_wheels(body, owner, wheels, mat)
+    for o in [o for o in bpy.context.scene.objects if o.name.startswith("Wheel_")]:
+        bpy.data.objects.remove(o, do_unlink=True)   # the model's own (flat) wheels
+    smooth_body(body, cfg.get("smooth", 3))
+    wobjs = game_wheels(wheels, cfg)
+    add_extras(body, cfg)
+    root = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(root)
+    body.parent = root
+    for o in wobjs.values():
+        o.parent = root
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in bpy.context.scene.objects:
+        o.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=os.path.join(OUT_DIR, name + ".glb"), export_format="GLB",
+                              use_selection=True, export_apply=True, export_yup=True)
+    tris = sum(len(p.vertices) - 2 for o in bpy.context.scene.objects if o.type == "MESH" for p in o.data.polygons)
+    hw = max(abs(v.co.x) for v in body.data.vertices)
+    print("BUILT %s tris=%d width=%.2f height=%.2f" % (name, tris, 2 * hw, max(v.co.z for v in body.data.vertices)))
+    preview_material(mat, mask, (0.45, 0.08, 0.75))
+    render_previews(name, cfg["L"])
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    only = argv[argv.index("--only") + 1].split(",") if "--only" in argv else None
+    for name, cfg in CARS.items():
+        if only and name not in only:
+            continue
+        build(name, cfg)
+
+
+main()

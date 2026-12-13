@@ -22,6 +22,20 @@ uniform float roof_y = 1.0;
 uniform vec4 stripe_color : source_color = vec4(0.95, 0.95, 0.95, 1.0);
 varying vec3 car_pos;
 
+// Textured cars (tools/blender/import_mint.py): the model's own texture, and a
+// mask texture per texel: R paint, G glass, B rim, A lamp. Paint texels hold
+// only their shade (grey, 0.5 = normal) and take the paint colour; glass texels
+// become glossy dark glass; rim texels take the rim colour; lamp texels glow
+// (red ones with the brake lights, the rest with the headlights).
+uniform bool textured = false;
+uniform sampler2D base_tex : source_color, filter_linear_mipmap;
+uniform sampler2D mask_tex : filter_linear_mipmap;
+uniform vec4 rim_color : source_color = vec4(0.7, 0.7, 0.72, 1.0);
+uniform float rim_metallic = 0.9;
+uniform float rim_roughness = 0.3;
+uniform float tail_glow = 0.6;
+uniform float head_glow = 1.0;
+
 global uniform vec4 car_sky_top;
 global uniform vec4 car_sky_horizon;
 global uniform vec4 car_ground;
@@ -42,6 +56,25 @@ void fragment() {
 	ALBEDO = base * COLOR.rgb;
 	METALLIC = mix(metallic, 0.3, roof);
 	ROUGHNESS = mix(roughness, 0.12, roof);
+	float f_min = fresnel_min;
+	float refl = reflect_mul;
+	vec3 lamp = vec3(0.0);
+	if (textured) {
+		vec3 tx = texture(base_tex, UV).rgb;
+		vec4 m = texture(mask_tex, UV);
+		vec3 painted = base * mix(1.0, tx.g * 2.0, 0.35);
+		float lum_t = dot(tx, vec3(0.3, 0.59, 0.11));
+		vec3 alb = mix(tx, painted, m.r);
+		alb = mix(alb, vec3(0.02, 0.025, 0.03), m.g);
+		alb = mix(alb, rim_color.rgb * mix(1.0, lum_t * 1.6, 0.5), m.b);
+		ALBEDO = alb;
+		METALLIC = mix(mix(mix(0.15, METALLIC, m.r), 0.1, m.g), rim_metallic, m.b);
+		ROUGHNESS = mix(mix(mix(0.55, ROUGHNESS, m.r), 0.06, m.g), rim_roughness, m.b);
+		f_min = mix(mix(0.03, fresnel_min, m.r), 0.18, m.g);
+		refl = mix(mix(0.35, reflect_mul, m.r), 1.2, m.g);
+		bool red = tx.r > 1.6 * tx.g && tx.r > 1.6 * tx.b;
+		lamp = tx * m.a * (red ? tail_glow : head_glow);
+	}
 
 	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 v = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
@@ -59,8 +92,8 @@ void fragment() {
 	float edge = pearl * (1.0 - nv);
 	ALBEDO = mix(ALBEDO, ALBEDO.brg * 0.5 + ALBEDO * 0.5 + vec3(0.06, 0.08, 0.12), edge);
 	env *= mix(vec3(1.0), vec3(0.9, 1.0, 1.25), pearl);
-	float fresnel = fresnel_min + (1.0 - fresnel_min) * pow(1.0 - nv, 5.0);
+	float fresnel = f_min + (1.0 - f_min) * pow(1.0 - nv, 5.0);
 	// Darker paint shows its reflection more (as real clear coat does).
 	float lum = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
-	EMISSION = env * fresnel * car_reflect * reflect_mul * mix(1.0, 0.55, lum) * COLOR.r;
+	EMISSION = env * fresnel * car_reflect * refl * mix(1.0, 0.55, lum) * COLOR.r + lamp;
 }

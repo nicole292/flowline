@@ -34,6 +34,8 @@ var _flame_k := 0.0
 var _flame_nodes: Array[MeshInstance3D] = []
 var _flame_base: Array[Transform3D] = []
 var _rim: StandardMaterial3D
+var _model_id := ""
+var _textured := false   # a converted, textured model (tools/blender/import_mint.py)
 var _lights: Array[SpotLight3D] = []
 ## Player car: its headlights and brake glow always exist and are only
 ## dimmed to zero when off. On OpenGL (Android) a light that appears for the
@@ -184,6 +186,8 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		_plates.clear()
 	_model = load_scene(id).instantiate()
 	add_child(_model)
+	_model_id = id
+	_textured = false
 	_paint = ShaderMaterial.new()
 	_paint.shader = PAINT_SHADER
 	_paint.set_shader_parameter("roof_y", 99.0)
@@ -384,6 +388,9 @@ func set_rim(index: int) -> void:
 	_rim.albedo_color = r[1]
 	_rim.metallic = r[2]
 	_rim.roughness = r[3]
+	_paint.set_shader_parameter("rim_color", r[1])
+	_paint.set_shader_parameter("rim_metallic", r[2])
+	_paint.set_shader_parameter("rim_roughness", r[3])
 
 
 ## Headlights for the player's car at night and in tunnels: two long main
@@ -426,6 +433,8 @@ func _apply_headlights() -> void:
 	for l in _lights:
 		l.visible = persistent_lights or _head_k > 0.0
 		l.light_energy = float(l.get_meta("energy", 1.0)) * _head_k
+	if _textured:
+		_paint.set_shader_parameter("head_glow", 0.8 + 3.2 * _head_k)
 
 
 ## Hides the car itself (cockpit view) but keeps its lights shining.
@@ -569,6 +578,15 @@ func _apply_materials(n: Node) -> void:
 			match key:
 				"Paint":
 					mi.set_surface_override_material(i, _paint)
+				"PaintTex":   # textured model: one material for body and wheels
+					if not _textured:
+						_textured = true
+						_paint.set_shader_parameter("textured", true)
+						_paint.set_shader_parameter("base_tex", (src as BaseMaterial3D).albedo_texture)
+						_paint.set_shader_parameter("mask_tex", load("res://assets/vehicles/%s_mask.png" % _model_id))
+						_paint.set_shader_parameter("tail_glow", 0.6)
+						_paint.set_shader_parameter("head_glow", 0.8)
+					mi.set_surface_override_material(i, _paint)
 				"Taillight":
 					mi.set_surface_override_material(i, shared_material("TailOff"))
 					_tail_slots.append([mi, i])
@@ -646,6 +664,8 @@ func set_brake(on: bool) -> void:
 		return
 	_braking = on
 	var m := shared_material("TailOn" if on else "TailOff")
+	if _textured:
+		_paint.set_shader_parameter("tail_glow", 4.0 if on else 0.6)
 	for slot in _tail_slots:
 		(slot[0] as MeshInstance3D).set_surface_override_material(slot[1], m)
 	if brake_glow:

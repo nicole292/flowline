@@ -2091,4 +2091,5 @@ def main():
             render_previews(name, sp)
 
 
-main()
+if __name__ == "__main__":   # import_mint.py imports this file for its wheels
+    main()
