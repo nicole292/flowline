@@ -127,6 +127,25 @@ func _player(name: String, bus: String, loop := false) -> AudioStreamPlayer:
 	return p
 
 
+## Electric car (CarCatalog "ev"): a rising motor whine on the smooth synth
+## layers, one gear, no shifts, pops or crackles.
+var electric := false
+
+
+## The synthesised layers play (classic engine sound, or any electric car).
+func _synth() -> bool:
+	return engine_profile == "classic" or electric
+
+
+func _mix_electric(throttle: float) -> void:
+	var sf := clampf(_rpm, 0.0, 1.0)
+	_engine_low.pitch_scale = lerpf(0.9, 3.4, sf)
+	_engine_high.pitch_scale = lerpf(1.8, 4.0, sf)
+	var load_db := lerpf(-8.0, 0.0, 1.0 if throttle > 0.5 else 0.0)
+	_engine_low.volume_db = -9.0 + load_db
+	_engine_high.volume_db = linear_to_db(lerpf(0.15, 0.6, sf)) - 8.0 + load_db
+
+
 func apply_settings(settings: Dictionary) -> void:
 	var prof := str(settings.get("engine_sound", "sport"))
 	if prof != engine_profile:
@@ -144,7 +163,7 @@ func apply_settings(settings: Dictionary) -> void:
 
 
 func _engine_players() -> Array:
-	return [_engine_low, _engine_high] if engine_profile == "classic" else _real
+	return [_engine_low, _engine_high] if _synth() else _real
 
 
 func start_engine() -> void:
@@ -251,20 +270,22 @@ func update_engine(dt: float, speed: float, top_speed: float, throttle: float, s
 		_gear -= 1
 	if _gear != was:
 		_shift_t = SHIFT_TIME
-		if engine_profile != "classic" and _gear > was and _rpm > 0.8 and randf() < 0.3:
+		if not _synth() and _gear > was and _rpm > 0.8 and randf() < 0.3:
 			_pop()   # the odd crack on a full-throttle upshift
 	_shift_t = maxf(0.0, _shift_t - dt)
-	var target := rpm_for(sf, _gear)
+	var target := sf if electric else rpm_for(sf, _gear)   # an electric motor has one gear
 	# Revs snap to the new gear during a shift, then follow smoothly.
 	# Real engines: revs snap to the new gear during a shift, then follow.
-	var snap := _shift_t > 0.0 and engine_profile != "classic"
+	var snap := _shift_t > 0.0 and not _synth()
 	_rpm = lerpf(_rpm, target, 1.0 - exp(-(30.0 if snap else 9.0) * dt))
 	# Lifting off at high revs: exhaust pops.
 	_pop_cool = maxf(0.0, _pop_cool - dt)
-	if engine_profile != "classic" and _prev_throttle > 0.5 and throttle <= 0.5 and _rpm > 0.6 and randf() < 0.75:
+	if not _synth() and _prev_throttle > 0.5 and throttle <= 0.5 and _rpm > 0.6 and randf() < 0.75:
 		_pop()
 	_prev_throttle = throttle
-	if engine_profile == "classic":
+	if electric:
+		_mix_electric(throttle)
+	elif engine_profile == "classic":
 		_mix_classic(dt, throttle)
 	else:
 		_mix_real(dt, throttle, engine_profile == "muscle")

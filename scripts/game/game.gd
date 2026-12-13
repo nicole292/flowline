@@ -577,6 +577,7 @@ func start_run(m := "endless", e := "day") -> void:
 	hud.set_timer(_time_left, _next_cp / 1000.0)
 	hud.set_bonus("")
 	audio.bike = player_view.is_bike
+	audio.electric = CarCatalog.player_car(save.selected_car).get("ev", false)
 	player_view.set_parked(false)
 	hud.set_controls(save.steer_for(save.selected_car), save.settings.get("gas", "pedal") == "auto")
 	audio.start_engine()

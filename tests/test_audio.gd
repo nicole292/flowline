@@ -95,3 +95,19 @@ func test_sport_engine_swaps_recordings_on_and_off_the_gas() -> void:
 		a.update_engine(0.016, 50.0, 62.0, 1.0, false)
 	t.check(a._real[0].pitch_scale < sport_pitch * 0.85, "muscle is deeper")
 	a.free()
+
+
+func test_electric_car_has_one_gear_and_no_pops() -> void:
+	var a := AudioDirector.new()
+	t.root.add_child(a)
+	a.electric = true
+	a.start_engine()
+	var pops := [0]
+	a.exhaust_pop.connect(func(_k: float): pops[0] += 1)
+	for i in 600:   # flat out, then lift off at full speed, repeatedly
+		a.update_engine(1.0 / 60.0, 60.0 * minf(1.0, i / 300.0), 60.0, 1.0 if (i / 30) % 2 == 0 else 0.0, false)
+	t.check(pops[0] == 0, "no exhaust pops or crackles (%d)" % pops[0])
+	t.check(a._engine_players()[0] == a._engine_low, "plays the smooth motor layers")
+	t.check(a.engine_rpm() > 0.9, "revs follow speed straight up (%.2f)" % a.engine_rpm())
+	a.stop_engine()
+	a.free()

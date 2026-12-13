@@ -113,6 +113,21 @@ CARS = {
         paint=(0.95, 0.38, 0.05), spokes=6, twin_spokes=True, roof_w=0.62, tail="bar",
         exhaust=-2, flare=0.07, spoiler="wing", side_intake=True, splitter=True, fins=True,
         two_tone=True),
+    "ronin": spec(doors=2, trunk=True, kit=True,   # tuner coupe: wide arches, big wing
+        L=4.44, W=1.95, wb=2.62, wr=0.35, tw=0.30, rim=0.76, roof=1.27, clr=0.10,
+        cab_rear=0.19, rw_top=0.36, ws_top=0.55, cab_front=0.66,
+        belt=[(0, .84), (.07, .90), (.35, .86), (.66, .80), (.9, .72), (1, .60)],
+        tail="pair", paint=(0.92, 0.92, 0.9), spokes=6, twin_spokes=True, exhaust=-2,
+        flare=0.075, spoiler="wing", splitter=True, fins=True, vents=True, two_tone=True),
+    "zenith": spec(doors=2, kit=True,   # electric hyper-GT: long, low, smooth
+        L=4.92, W=2.06, wb=2.94, wb_shift=-0.04, wr=0.37, tw=0.31, rim=0.78, roof=1.12,
+        clr=0.09, crown=0.03,
+        cab_rear=0.30, rw_top=0.44, ws_top=0.55, cab_front=0.69,
+        halfw=[(0, .90), (.05, .98), (.2, 1.0), (.5, .96), (.7, 1.0), (.86, .99), (.95, .92), (1, .74)],
+        belt=[(0, .80), (.06, .84), (.3, .79), (.6, .72), (.79, .78), (.92, .64), (1, .48)],
+        zb=[(0, .32), (.04, .17), (.12, .10), (.9, .10), (.97, .13), (1, .22)],
+        paint=(0.55, 0.12, 0.85), spokes=10, roof_w=0.62, tail="bar", exhaust=0,
+        flare=0.06, spoiler="duck", side_intake=True, splitter=True, fins=True, two_tone=True),
     # ---- traffic ----------------------------------------------------------
     "t_sedan": spec(doors=4, trunk=True, 
         L=4.65, W=1.80, wb=2.75, wr=0.33, roof=1.47, clr=0.16,
