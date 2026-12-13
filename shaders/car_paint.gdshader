@@ -26,7 +26,7 @@ varying vec3 car_pos;
 // mask texture per texel: R paint, G glass, B rim, A lamp. Paint texels hold
 // only their shade (grey, 0.5 = normal) and take the paint colour; glass texels
 // become glossy dark glass; rim texels take the rim colour; lamp texels glow
-// (red ones with the brake lights, the rest with the headlights).
+// (on the back half: red, with the brake lights; in front: with the headlights).
 uniform bool textured = false;
 uniform sampler2D base_tex : source_color, filter_linear_mipmap;
 uniform sampler2D mask_tex : filter_linear_mipmap;
@@ -67,13 +67,16 @@ void fragment() {
 		vec3 alb = mix(tx, painted, m.r);
 		alb = mix(alb, vec3(0.02, 0.025, 0.03), m.g);
 		alb = mix(alb, rim_color.rgb * mix(1.0, lum_t * 1.6, 0.5), m.b);
+		// lamps on the back half are tail lights: red lenses whatever the texture says
+		float rear = smoothstep(0.4, 0.8, car_pos.z) * m.a;
+		alb = mix(alb, vec3(0.4, 0.02, 0.02) * (0.6 + lum_t), rear);
 		ALBEDO = alb;
 		METALLIC = mix(mix(mix(0.15, METALLIC, m.r), 0.1, m.g), rim_metallic, m.b);
 		ROUGHNESS = mix(mix(mix(0.55, ROUGHNESS, m.r), 0.06, m.g), rim_roughness, m.b);
-		f_min = mix(mix(0.03, fresnel_min, m.r), 0.18, m.g);
-		refl = mix(mix(0.35, reflect_mul, m.r), 1.2, m.g);
-		bool red = tx.r > 1.6 * tx.g && tx.r > 1.6 * tx.b;
-		lamp = tx * m.a * (red ? tail_glow : head_glow);
+		f_min = mix(mix(0.03, fresnel_min, m.r), 0.08, m.g);
+		refl = mix(mix(0.35, reflect_mul, m.r), 0.85, m.g);
+		lamp = mix(tx * m.a * head_glow, vec3(1.0, 0.06, 0.03) * (0.4 + lum_t) * m.a * tail_glow,
+				smoothstep(0.4, 0.8, car_pos.z));
 	}
 
 	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);

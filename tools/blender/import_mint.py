@@ -40,20 +40,20 @@ TEX = 1024
 CARS = {
     # pipes: exhaust tips as fractions of the half width (flames come out of them),
     # pipe_z / plate_z: their heights (m); spokes / twin_spokes: the game wheels' style.
-    "vanta": dict(src="red-sports-car.glb", L=4.48, W=2.12, spokes=5, twin_spokes=True, pipes=[-0.55, 0.55]),
-    "kestrel": dict(src="red-hot-hatchback.glb", L=4.06, W=2.02, spokes=6, pipes=[0.55]),
+    "vanta": dict(src="red-sports-car.glb", L=4.48, W=2.12, spokes=5, twin_spokes=True, pipes=[-0.55, 0.55], tail="pair"),
+    "kestrel": dict(src="red-hot-hatchback.glb", L=4.06, W=2.02, spokes=6, pipes=[0.55], tail="pair", tail_h=0.09, tail_wrap=0.34),
     "meridian": dict(src="drift-sedan.glb", L=4.86, wheel_slack=0.07, W=2.09, spokes=10, pipes=[-0.62, -0.5, 0.5, 0.62]),
-    "brute": dict(src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6]),
+    "brute": dict(src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6], tail="pair", tail_h=0.08),
     "ronin": dict(src="1990s-tuner-coupe.glb", L=4.45, W=2.15, paint=(0.40, 0.56, 0.80), spokes=6, twin_spokes=True,
-                  pipes=[-0.08, 0.08]),
-    "halcyon": dict(src="grand-tourer-coupe.glb", L=4.76, W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6]),
+                  pipes=[-0.08, 0.08], tail_band=(0.72, 0.95)),
+    "halcyon": dict(src="grand-tourer-coupe.glb", L=4.76, glass_zone=[(0.18, 0.67, 1.06), (0.04, 0.2, 0.97, 0.52)], W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6], tail="bar", plate_z=0.6),
     "solstice": dict(src="purple-sports-car.glb", L=4.56, W=2.22, spokes=10, pipes=[-0.5, 0.5]),
     "vortex": dict(src="green-sports-car.glb", L=4.72, W=2.28, spokes=6, twin_spokes=True, pipes=[-0.1, 0.1]),
-    "zenith": dict(src="blue-sports-car.glb", L=4.92, W=2.26, paint=(0.21, 0.28, 0.54), spokes=10, pipes=[]),
+    "zenith": dict(src="blue-sports-car.glb", L=4.92, glass_zone=(0.33, 0.73, 1.05), W=2.26, paint=(0.21, 0.28, 0.54), spokes=10, pipes=[]),
 }
 
 # face label bits, rasterised into texture space
-HUB, TYRE, UPPER, REAR, FRONT, BODY = 1, 2, 4, 8, 16, 32
+HUB, TYRE, UPPER, REAR, FRONT, BODY, ZONE, TAILBAND = 1, 2, 4, 8, 16, 32, 64, 128
 
 
 def clear():
@@ -166,10 +166,12 @@ def wheel_of(face_verts, centre, wheels, slack=0.0):
     return None
 
 
-def face_labels(me, wheels, slack=0.0):
+def face_labels(me, wheels, slack=0.0, zone=None, band=None):
+    zones = [] if not zone else ([zone] if isinstance(zone[0], (int, float)) else list(zone))
     H = max(v.co.z for v in me.vertices)
     ys = [v.co.y for v in me.vertices]
     y_min, y_max = min(ys), max(ys)
+    hw = max(abs(v.co.x) for v in me.vertices)
     labels = np.zeros(len(me.polygons), dtype=np.int32)
     owner = [None] * len(me.polygons)
     for p in me.polygons:
@@ -188,13 +190,24 @@ def face_labels(me, wheels, slack=0.0):
             b |= REAR
         if c.y > y_max - 0.65 and p.normal.y > -0.2:
             b |= FRONT
+        if band and c.y < y_min + 0.35 and p.normal.y < -0.3 and band[0] < c.z < band[1]:
+            b |= TAILBAND   # where the tail lights are, for models whose lenses aren't red
+        # glass zones (from, to as fractions of the length from the tail, window line z):
+        # the greenhouse, for windows the texture can't tell from paint
+        t = (c.y - y_min) / (y_max - y_min)
+        for zn in zones:
+            narrow = len(zn) > 3   # 4th value: only within this fraction of the half width (flat glass allowed)
+            if zn[0] < t < zn[1] and c.z > zn[2] and (abs(c.x) < zn[3] * hw if narrow else p.normal.z < 0.92):
+                b |= ZONE
         labels[p.index] = b
     return labels, owner
 
 
 def rasterise(me, labels):
-    """Each face's label bits painted over its UV triangle(s), TEX x TEX."""
+    """Each face's label bits painted over its UV triangle(s), TEX x TEX, and
+    which face each texel belongs to (-1: none)."""
     out = np.zeros((TEX, TEX), dtype=np.int32)
+    fid = np.full((TEX, TEX), -1, dtype=np.int32)
     uv = me.uv_layers.active.data
     for p in me.polygons:
         pts = [uv[li].uv for li in p.loop_indices]
@@ -218,6 +231,7 @@ def rasterise(me, labels):
             inside = (l1 >= -0.02) & (l2 >= -0.02) & (1 - l1 - l2 >= -0.02)
             block = out[y0:y1 + 1, x0:x1 + 1]
             block[inside] |= lab
+            fid[y0:y1 + 1, x0:x1 + 1][inside] = p.index
     # grow labels into empty texels (UV seams, mip bleeding), never over others
     for _ in range(3):
         empty = out == 0
@@ -225,7 +239,7 @@ def rasterise(me, labels):
         for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             grown = np.where(empty & (grown == 0), np.roll(np.roll(out, dy, 0), dx, 1), grown)
         out = grown
-    return out
+    return out, fid
 
 
 def shrink(px):
@@ -251,7 +265,13 @@ def smooth(m):
     return acc / 9.0
 
 
-def make_textures(name, img, lab, cfg):
+def blur(m, passes):
+    for _ in range(passes):
+        m = smooth(m)
+    return m
+
+
+def make_textures(name, img, lab, fid, cfg):
     w, h = img.size
     px = np.empty(w * h * 4, dtype=np.float32)
     img.pixels.foreach_get(px)   # 8-bit image: display (sRGB) values 0..1
@@ -279,6 +299,13 @@ def make_textures(name, img, lab, cfg):
     cnt = np.bincount(ka)
     for k in np.argsort(cnt)[::-1][:6]:
         print("  cluster", np.round(rgb[allb][ka == k].mean(0), 3), "share %.2f" % (cnt[k] / len(ka)))
+    if "--debug" in sys.argv:
+        up = ((lab & UPPER) > 0)
+        qu = np.floor(rgb[up] * 12).astype(int)
+        ku = qu[:, 0] * 144 + qu[:, 1] * 12 + qu[:, 2]
+        cu = np.bincount(ku)
+        for k in np.argsort(cu)[::-1][:8]:
+            print("  upper", np.round(rgb[up][ku == k].mean(0), 3), "share %.2f" % (cu[k] / len(ku)))
     dist = np.linalg.norm(rgb - ref, axis=2)
     ref_max, ref_min = ref.max(), ref.min()
     ref_sat = (ref_max - ref_min) / max(ref_max, 1e-3)
@@ -296,26 +323,46 @@ def make_textures(name, img, lab, cfg):
         dh = np.minimum(dh, 1 - dh)
         paint = np.clip((0.07 - dh) / 0.03, 0, 1) * np.clip((sat - 0.45 * ref_sat) / (0.15 * ref_sat), 0, 1) \
             * (mx > 0.08) * ~wheel
+    else:   # white / grey / black car: close to the colour itself
+        paint = np.clip((tol - dist) / (0.35 * tol), 0, 1) * ~wheel
+    glassy = ((sat < 0.45) & (mx > 0.04) & (mx < 0.6)) | ((sat < 0.15) & (mx < 0.85))
+    # Windows, decided per triangle: high on the car and mostly window-coloured.
+    # (Per texel they look just like the light smudges in the paint.)
+    valid = fid >= 0
+    nf = int(fid.max()) + 1
+    upper = (lab & UPPER) > 0
+    # window texels: window-coloured and not paint, or (tinted glass) much darker than the paint
+    winlike = upper & ((glassy & (paint < 0.5)) | ((mx < 0.5 * ref.max()) & (sat < 0.9 * max(ref_sat, 0.2))))
+    hits = np.bincount(fid[valid], weights=winlike[valid].astype(np.float64), minlength=nf)
+    total = np.bincount(fid[valid], minlength=nf).astype(np.float64)
+    glass_face = (hits / np.maximum(total, 1)) > 0.5
+    window = np.zeros_like(valid)
+    window[valid] = glass_face[fid[valid]]
+    window |= (lab & ZONE) > 0
+    if ref_sat > 0.3:
         # light, greyish smudges (baked highlights) inside painted panels: paint them too
         closed = paint > 0.5
         for _ in range(8):
             closed = grow(closed)
         for _ in range(8):
             closed = ~grow(~closed)
-        smudge = closed & (sat < 0.35) & (mx > 0.25) & ~wheel
+        smudge = closed & (sat < 0.35) & (mx > 0.25) & ~wheel & ~window
         paint = np.maximum(paint, smudge.astype(np.float32))
-    else:   # white / grey / black car: close to the colour itself
-        paint = np.clip((tol - dist) / (0.35 * tol), 0, 1) * ~wheel
-    glassy = ((sat < 0.45) & (mx > 0.04) & (mx < 0.6)) | ((sat < 0.15) & (mx < 0.85))
-    glass = (((lab & UPPER) > 0) & glassy & ~wheel).astype(np.float32) * (1 - paint)
+    paint = paint * ~window   # a window triangle is all glass
+    glass = np.maximum((upper & glassy & ~wheel).astype(np.float32) * (1 - paint), window.astype(np.float32))
     rim = (((lab & HUB) > 0) & (lum > 0.25)).astype(np.float32)
-    red = (rgb[:, :, 0] > 0.2) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 2])
+    red = (rgb[:, :, 0] > 0.07) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 2])   # dark red lenses too
     white = (mn > 0.72) & (dist > tol)
     lamp = ((((lab & REAR) > 0) & red) | (((lab & FRONT) > 0) & white)).astype(np.float32) * (paint < 0.05)
+    lamp = np.maximum(lamp, (((lab & TAILBAND) > 0) & (paint < 0.05) & ~window).astype(np.float32))
     paint, glass, rim, lamp = smooth(paint), smooth(glass), smooth(rim), smooth(lamp)
     # painted texels keep only their light/shade (as grey) for the shader to tint
     ref_l = float(ref @ np.array([0.3, 0.59, 0.11]))
-    shade = np.clip(lum / max(ref_l, 0.05), 0.6, 1.2)[:, :, None] * 0.5
+    # only the broad light and shade: blurred within the paint, so smudges vanish
+    pm = (paint > 0.5).astype(np.float32)
+    soft = blur(lum * pm, 6) / np.maximum(blur(pm, 6), 1e-3)
+    soft = np.where(pm > 0, soft, lum)
+    shade = np.clip(soft / max(ref_l, 0.05), 0.7, 1.15)[:, :, None] * 0.5
     rgb = rgb * (1 - paint[:, :, None]) + shade * paint[:, :, None]
     print("mask cover: paint %.2f glass %.2f rim %.3f lamp %.3f" % (
         paint.mean(), glass.mean(), rim.mean(), lamp.mean()))
@@ -373,6 +420,25 @@ def add_extras(body, cfg):
     if y is not None:
         mb.box((0, y - 0.004, z), (0.53, 0.012, 0.125), "Trim")
         mb.box((0, y - 0.009, z), (0.50, 0.008, 0.105), "Plate")
+    tail = cfg.get("tail")   # "pair" / "bar": light strips for cars whose own lamps are lost in the paint
+    if tail:
+        y_back = surf.y_extent(0.0, z, False)
+        ztop = z
+        for i in range(100):   # top of the tail panel: highest point still close to the back
+            zz = z + i * 0.01
+            yy = surf.y_extent(0.0, zz, False)
+            if yy is None or yy > y_back + 0.12:
+                break
+            ztop = zz
+        tz = cfg.get("tail_z", ztop - 0.07)
+        print("tail panel top %.2f, lights at %.2f" % (ztop, tz))
+        hgt = cfg.get("tail_h", 0.06)
+        spans = [(-0.9, 0.9)] if tail == "bar" else [(-0.9, -0.45), (0.45, 0.9)]
+        for a, b in spans:
+            xs = [hw * (a + (b - a) * i / 16) for i in range(17)]
+            xs = [x for x in xs if (surf.y_extent(x, tz, False) or 9) < y_back + cfg.get("tail_wrap", 0.22)]   # not round the sides
+            bc.ribbon(mb, surf, xs, tz, hgt + 0.02, False, "TailLens", out=0.008)
+            bc.ribbon(mb, surf, xs, tz, hgt * 0.45, False, "Taillight", out=0.013)
     if mb.faces:
         d = mb.build("Details", mats, smooth=False)
         d.parent = body
@@ -518,9 +584,9 @@ def build(name, cfg):
     me = body.data
     src_img = base_image(me.materials[0])
     wheels = find_wheels(me)
-    labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0))
-    lab = rasterise(me, labels)
-    base, mask = make_textures(name, src_img, lab, cfg)
+    labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0), cfg.get("glass_zone"), cfg.get("tail_band"))
+    lab, fid = rasterise(me, labels)
+    base, mask = make_textures(name, src_img, lab, fid, cfg)
     mat = paint_tex_material(base)
     split_wheels(body, owner, wheels, mat)
     for o in [o for o in bpy.context.scene.objects if o.name.startswith("Wheel_")]:
