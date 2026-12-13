@@ -77,10 +77,12 @@ const PAINTS := [
 ## Paint finishes: [name, metallic, roughness, reflection, pearl].
 ## GLOSS is every car's factory finish; the others are bought per car.
 const FINISHES := [
-	["Gloss", 0.35, 0.28, 1.0, 0.0],
-	["Metallic", 0.8, 0.3, 1.15, 0.0],
-	["Matte", 0.0, 0.75, 0.12, 0.0],
-	["Pearl", 0.45, 0.22, 1.1, 1.0],
+	# [name, base-coat metallic, base-coat roughness, clear coat, pearl]: the base
+	# coat is rough (pigment, flakes); the shine is the clear coat on top
+	["Gloss", 0.05, 0.42, 1.0, 0.0],
+	["Metallic", 0.55, 0.36, 1.0, 0.0],
+	["Matte", 0.0, 0.72, 0.1, 0.0],
+	["Pearl", 0.3, 0.34, 1.0, 1.0],
 ]
 
 ## Liveries (cars only): [name, black roof, racing stripes].

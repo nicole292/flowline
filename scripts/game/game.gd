@@ -719,7 +719,7 @@ func _on_spawn(a: TrafficSim.Agent) -> void:
 ## A traffic colour plus a finish: some solid, some metallic.
 func _paint_traffic(v: CarVisual) -> void:
 	v.set_paint(_next_paint())
-	v.set_finish(randf_range(0.1, 0.6), randf_range(0.2, 0.4))  # not sim.rng: keeps seeded traffic the same
+	v.set_finish(randf_range(0.0, 0.55), randf_range(0.36, 0.5))  # not sim.rng: keeps seeded traffic the same
 
 
 func _next_paint() -> Color:
@@ -1047,6 +1047,9 @@ func _unbend() -> void:
 
 ## Slow orbit on the home screen; a closer, draggable showroom view in the garage.
 func _menu_camera(dt: float) -> void:
+	if _args.has("lineup"):
+		_lineup_shot()
+		return
 	player_view.animate(dt, 0.0, 0.0, 0.0, 0.0)
 	var target := player_root.position
 	var garage: bool = menu.current_screen() == "garage"
@@ -1062,6 +1065,60 @@ func _menu_camera(dt: float) -> void:
 	camera.look_at(target + Vector3(0, 0.75 if player_view.is_bike else 0.55, 0))
 	camera.fov = 44.0 if garage else 48.0
 	camera.h_offset = lerpf(camera.h_offset, (1.1 if garage else -2.4) * k, 1.0 - exp(-5.0 * dt))
+
+
+## Harness (--lineup): every player car in its own colour, two staggered rows
+## on the road, menu hidden: a group photo for the store and for checking looks.
+var _lineup: Array[CarVisual] = []
+
+func _lineup_shot() -> void:
+	if _lineup.is_empty():
+		menu.visible = false
+		player_view.visible = false
+		_showroom.visible = false
+		var ids: Array = []
+		for c in CarCatalog.PLAYER_CARS:
+			if not CarCatalog.is_bike(c["id"]):
+				ids.append(c)
+		# Parked like angled bays: three rows of three, every car parallel, each
+		# row straight behind the one in front along the cars' own axis, spaced
+		# from the real footprints (mirrors included) plus a walking gap.
+		var yaw := -0.42
+		var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))     # a car's nose direction (-Z local)
+		var side := Vector3(cos(yaw), 0.0, -sin(yaw))
+		for i in ids.size():
+			var v := CarVisual.new()
+			player_root.add_child(v)
+			v.setup(ids[i]["id"], ids[i]["paint"])
+			v.set_paint_finish(save.finish_index(ids[i]["id"]))
+			v.set_rim(0)
+			v.set_plate("FLOWLINE")
+			v.rotation.y = yaw
+			_lineup.append(v)
+		var max_w := 0.0
+		var max_l := 0.0
+		for v in _lineup:
+			max_w = maxf(max_w, v.width)
+			max_l = maxf(max_l, v.length)
+		var lateral := max_w + 1.0    # door-opening gap between neighbours
+		var depth := max_l + 1.4      # walking gap between rows
+		for i in _lineup.size():
+			var row := i / 3
+			var col := float(i % 3) - 1.0
+			_lineup[i].position = Vector3(2.2, 0.0, -3.0) + side * (col * lateral) - fwd * (row * depth)
+		# no two footprints may touch (separating-axis test on the parked rectangles)
+		for i in _lineup.size():
+			for j in range(i + 1, _lineup.size()):
+				var d := _lineup[j].position - _lineup[i].position
+				var gap_side := absf(d.dot(side)) - (_lineup[i].width + _lineup[j].width) * 0.5
+				var gap_len := absf(d.dot(fwd)) - (_lineup[i].length + _lineup[j].length) * 0.5
+				if maxf(gap_side, gap_len) < 0.3:
+					push_error("lineup: %s and %s too close" % [ids[i]["id"], ids[j]["id"]])
+		print("LINEUP %d cars, %.1f m between neighbours, %.1f m between rows" % [_lineup.size(), lateral, depth])
+	camera.global_position = player_root.position + Vector3(-2.0, 2.6, -12.5)
+	camera.look_at(player_root.position + Vector3(4.0, 0.5, 3.2))
+	camera.fov = 42.0
+	camera.h_offset = 0.0
 
 
 ## [steer -1..1, brake 0..1, throttle 0..1]

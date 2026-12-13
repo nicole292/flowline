@@ -153,7 +153,7 @@ static func shared_material(key: String) -> Material:
 			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-			m.albedo_color = Color(0, 0, 0, 0.28)
+			m.albedo_color = Color(0, 0, 0, 0.5)
 			var g := Gradient.new()
 			g.set_color(0, Color(1, 1, 1, 1))
 			g.set_color(1, Color(1, 1, 1, 0))
@@ -236,6 +236,8 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		_siren = null
 	if id == "t_police":
 		_dress_police(aabb)
+	elif id == "t_bus":   # the bus keeps its own blue-and-white livery
+		_paint.set_shader_parameter("keep_texture", true)
 
 
 ## Exhaust flames (player car): crossed quads at each pipe, lit by
@@ -443,7 +445,7 @@ func _apply_headlights() -> void:
 		l.visible = persistent_lights or _head_k > 0.0
 		l.light_energy = float(l.get_meta("energy", 1.0)) * _head_k
 	if _textured:
-		_paint.set_shader_parameter("head_glow", 0.8 + 3.2 * _head_k)
+		_paint.set_shader_parameter("head_glow", 0.1 + 3.9 * _head_k)
 
 
 ## Hides the car itself (cockpit view) but keeps its lights shining.
@@ -598,7 +600,7 @@ func _apply_materials(n: Node) -> void:
 							_paint.set_shader_parameter("normal_tex", load(nmap))
 							_paint.set_shader_parameter("has_normal_tex", true)
 						_paint.set_shader_parameter("tail_glow", 0.6)
-						_paint.set_shader_parameter("head_glow", 0.8)
+						_paint.set_shader_parameter("head_glow", 0.1)   # lights off: a lens, not a lamp
 					mi.set_surface_override_material(i, _paint)
 				"Taillight":
 					mi.set_surface_override_material(i, shared_material("TailOff"))
@@ -636,7 +638,9 @@ func _relative_xform(n: Node3D) -> Transform3D:
 func _add_shadow() -> void:
 	var q := MeshInstance3D.new()
 	var mesh := QuadMesh.new()
-	mesh.size = Vector2(width + 0.7, length + 1.0)
+	# contact shadow: the dark under the body itself (the sun shadow does the rest),
+	# not a halo round the car
+	mesh.size = Vector2(width + 0.12, length + 0.25)
 	q.mesh = mesh
 	q.material_override = shared_material("Shadow")
 	q.rotation.x = -PI / 2

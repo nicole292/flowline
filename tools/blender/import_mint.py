@@ -43,9 +43,8 @@ CARS = {
     "vanta": dict(src="red-sports-car.glb", L=4.48, W=2.12, spokes=5, twin_spokes=True, pipes=[-0.55, 0.55], tail="pair", hue_tol=0.12),
     "kestrel": dict(src="red-hot-hatchback.glb", L=4.06, W=2.02, spokes=6, pipes=[0.55], tail="pair", tail_h=0.09, tail_wrap=0.34),
     "meridian": dict(wheel="mesh", src="drift-sedan.glb", L=4.86, wheel_slack=0.07, W=2.09, spokes=10, pipes=[-0.62, -0.5, 0.5, 0.62]),
-    # (open cockpit: the rebuilt hull folds into it, so this one keeps its own mesh)
     "brute": dict(src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6], tail="pair", tail_h=0.08,
-                  remesh=False, side_paint=True, side_z=0.12),
+                  side_paint=True, side_z=0.12),
     "ronin": dict(wheel="mesh", src="1990s-tuner-coupe.glb", L=4.45, W=2.15, paint=(0.40, 0.56, 0.80), spokes=6, twin_spokes=True,
                   pipes=[-0.08, 0.08], tail_band=(0.72, 0.95)),
     "halcyon": dict(wheel="mesh", src="grand-tourer-coupe.glb", L=4.76, glass_zone=[(0.18, 0.67, 0.99), (0.04, 0.2, 0.97, 0.52)], W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6], tail="bar", plate_z=0.6),
@@ -59,7 +58,7 @@ CARS = {
 # the patrol car keeps its own livery and gets a flashing light bar.
 T = "../mint_traffic/"
 TRAFFIC = {
-    "t_sedan": dict(src=T + "silver-sedan-car.glb", L=4.65, W=1.80, spokes=5, paint=(0.70, 0.715, 0.73), tol=0.16),
+    "t_sedan": dict(src=T + "silver-sedan-car.glb", L=4.65, W=1.80, spokes=5, paint=(0.70, 0.715, 0.73), tol=0.24),
     "t_hatch": dict(src=T + "blue-hatchback-car.glb", L=3.95, W=1.74, spokes=5),
     "t_suv": dict(src=T + "white-suv.glb", L=4.75, W=1.93, spokes=6, H=1.80, H_from=0.9, side_paint=True, side_z=0.2),
     "t_van": dict(src=T + "white-delivery-van.glb", L=5.25, W=2.00, spokes=5),
@@ -842,6 +841,21 @@ def wheel_template(style, mats):
     bmesh.ops.delete(bm, geom=drop, context="FACES")
     bm.to_mesh(me)
     bm.free()
+    # the tyre: rebuilt below as an exact solid of revolution (a decimated generated
+    # tyre is a polygon: it hovers between its corners and wobbles); this copy only
+    # lends it its cross-section and, by nearest-surface transfer, its UVs (tread texture)
+    tsrc = o.copy()
+    tsrc.data = me.copy()
+    bpy.context.scene.collection.objects.link(tsrc)
+    for obj_, keep_tyre in ((tsrc, True), (o, False)):
+        bm = bmesh.new()
+        bm.from_mesh(obj_.data)
+        gone = [f for f in bm.faces if (f.material_index == 0) != keep_tyre]
+        bmesh.ops.delete(bm, geom=gone, context="FACES")
+        loose = [v for v in bm.verts if not v.link_faces]
+        bmesh.ops.delete(bm, geom=loose, context="VERTS")
+        bm.to_mesh(obj_.data)
+        bm.free()
     if style == "mesh":
         a = _import_part(ALLOY_SRC)   # axis Y: turn it to X, the face to +X
         a.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z"))
@@ -870,9 +884,16 @@ def wheel_template(style, mats):
         bpy.context.view_layer.objects.active = o
         bpy.ops.object.join()
     dec = o.modifiers.new("dec", "DECIMATE")
-    dec.ratio = 0.14 if style == "ten" else 0.09
+    dec.ratio = 0.3 if style == "ten" else 0.12   # (rim only now)
     bpy.context.view_layer.objects.active = o
     bpy.ops.object.modifier_apply(modifier=dec.name)
+    tyre = round_tyre(tsrc, mats)
+    bpy.data.objects.remove(tsrc, do_unlink=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    tyre.select_set(True)
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.join()
     o.data.shade_smooth() if hasattr(o.data, "shade_smooth") else None
     o.data.set_sharp_from_angle(angle=math.radians(40))
     o.name = "WheelTemplate_" + style
@@ -890,6 +911,47 @@ def drop_wheel_templates():
     _WHEEL_TEMPLATES.clear()
 
 
+def round_tyre(tsrc, mats, segs=56):
+    """An exactly round tyre with the source tyre's cross-section (sidewalls
+    and tread, outer radius exactly 1), its UVs taken from the source so the
+    tread and sidewall texture carry over."""
+    co = np.array([v.co[:] for v in tsrc.data.vertices])
+    x, rr = co[:, 0], np.hypot(co[:, 1], co[:, 2])
+    # tread: the outermost radius across the width
+    xb = np.linspace(-0.46, 0.46, 13)
+    tread = []
+    for xi in xb:
+        m = np.abs(x - xi) < 0.04
+        tread.append(rr[m].max() if m.any() else 1.0)
+    tread = np.array(tread) / max(tread)   # outer radius exactly 1
+    # sidewalls: the outermost x at each radius, inner (-x) and outer (+x) side
+    rl = np.linspace(TYRE_IN + 0.01, 0.95, 6)
+    side_out, side_in = [], []
+    for ri in rl:
+        m = np.abs(rr - ri) < 0.025
+        side_out.append(x[m].max() if m.any() else 0.5)
+        side_in.append(x[m].min() if m.any() else -0.5)
+    prof = [(float(ri), float(xi)) for ri, xi in zip(rl, side_in)]
+    prof += [(float(t), float(xi)) for xi, t in zip(xb, tread)]
+    prof += [(float(ri), float(xi)) for ri, xi in reversed(list(zip(rl, side_out)))]
+    mb = bc.MeshBuilder()
+    mb.revolve(prof, segs, "Tire")
+    t = mb.build("Tyre", mats)
+    t.data.materials[0] = bpy.data.materials["TireTex"]
+    if not t.data.uv_layers:
+        t.data.uv_layers.new(name="UVMap")
+    dt = t.modifiers.new("uv", "DATA_TRANSFER")
+    dt.object = tsrc
+    dt.use_loop_data = True
+    dt.data_types_loops = {"UV"}
+    dt.loop_mapping = "POLYINTERP_NEAREST"
+    bpy.context.view_layer.objects.active = t
+    bpy.ops.object.modifier_apply(modifier=dt.name)
+    for p in t.data.polygons:
+        p.use_smooth = True
+    return t
+
+
 def mint_wheel(sp, name, pos, mats, style):
     t = wheel_template(style, mats)
     me = t.data.copy()
@@ -902,11 +964,15 @@ def mint_wheel(sp, name, pos, mats, style):
         r2 = r * rim / TYRE_IN if r < TYRE_IN else rim + (r - TYRE_IN) * (1 - rim) / (1 - TYRE_IN)
         v.co.y *= r2 / r
         v.co.z *= r2 / r
-    me.transform(Matrix.Diagonal((sp["tw"], sp["wr"], sp["wr"], 1)))
+    # the tyre resting on the road: its outermost point (the generated tyre is not
+    # perfectly round) at exactly the hub height
+    rmax = max(math.hypot(v.co.y, v.co.z) for v in me.vertices)
+    wr = pos.z + 0.002
+    me.transform(Matrix.Diagonal((sp["tw"], wr / rmax, wr / rmax, 1)))
     obj = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(obj)
     # brake disc and caliper behind the spokes
-    rr = sp["wr"] * rim
+    rr = wr * rim
     mb = bc.MeshBuilder()
     mb.revolve([(rr * 0.78, -0.01), (rr * 0.78, 0.01)], 36, "Chrome", cap_end=True)
     mb.box((0.0, 0.0, rr * 0.62), (0.07, 0.16, 0.09), "Caliper")
@@ -1250,6 +1316,43 @@ def arch_liners(body, wheels):
     liner.parent = body
 
 
+def clean_copy(body):
+    """The original body, cleaned: welded seams, no loose bits or degenerate faces,
+    consistent outward normals. (The ray-cast hull, remesh_hull, rebuilt bodies
+    from rays out of the centre line: it could not follow anything recessed or
+    overhanging, so bumpers, intakes, window recesses and spoilers melted.)"""
+    dup = body.copy()
+    dup.data = body.data.copy()
+    bpy.context.scene.collection.objects.link(dup)
+    bm = bmesh.new()
+    bm.from_mesh(dup.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
+    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=0.0005)
+    loose = [v for v in bm.verts if not v.link_faces]
+    bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(dup.data)
+    bm.free()
+    dup.data.update()
+    return dup
+
+
+def crisp_shading(body, angle=42.0):
+    """Smooth panels, sharp creases: edges sharper than the angle keep their edge,
+    and the normals are weighted by face area (a generated mesh's slivers no
+    longer bend the reflections)."""
+    me = body.data
+    for p in me.polygons:
+        p.use_smooth = True
+    me.set_sharp_from_angle(angle=math.radians(angle))
+    bpy.context.view_layer.objects.active = body
+    m = body.modifiers.new("wn", "WEIGHTED_NORMAL")
+    m.mode = "FACE_AREA"
+    m.keep_sharp = True
+    m.weight = 50
+    bpy.ops.object.modifier_apply(modifier=m.name)
+
+
 def bake_from(src, dst, size=2048):
     """Projects src's base-colour texture onto dst's own UVs (Cycles, selected to active)."""
     bpy.ops.object.select_all(action="DESELECT")
@@ -1383,7 +1486,7 @@ def build(name, cfg):
         split_wheels(body, owner, wheels, me.materials[0])
         for o in [o for o in bpy.context.scene.objects if o.name.startswith("Wheel_")]:
             bpy.data.objects.remove(o, do_unlink=True)
-        hull = remesh_hull(body, wheels, cfg)
+        hull = remesh_hull(body, wheels, cfg) if cfg.get("hull") else clean_copy(body)
         src_img = bake_from(body, hull)
         from mathutils.bvhtree import BVHTree
         obm = bmesh.new()
@@ -1406,14 +1509,18 @@ def build(name, cfg):
         mat = paint_tex_material(base)
         me.materials.clear()
         me.materials.append(mat)
-        smooth_body(body, 0, cfg.get("normal_smooth", 1), 0)
-        if not cfg.get("traffic"):
+        if cfg.get("hull"):
+            smooth_body(body, 0, cfg.get("normal_smooth", 1), 0)
+        else:
+            crisp_shading(body, cfg.get("sharp_angle", 42.0))
+        if cfg.get("hull") and not cfg.get("traffic"):   # (the original keeps its own detail)
             mpx = np.empty(TEX * TEX * 4, dtype=np.float32)
             mask.pixels.foreach_get(mpx)
             mpx = mpx.reshape(TEX, TEX, 4)
             bake_normals(name, orig, body, mpx[:, :, 1], cfg=cfg, base=base, paint=mpx[:, :, 0])
         bpy.data.objects.remove(orig, do_unlink=True)
-        arch_liners(body, wheels)
+        if cfg.get("hull"):
+            arch_liners(body, wheels)
     else:
         labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0), cfg.get("glass_zone"), cfg.get("tail_band"),
                                     side_z=cfg.get("side_z", 0.3))

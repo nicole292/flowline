@@ -10,7 +10,7 @@ render_mode blend_mix, depth_draw_opaque, cull_back, specular_schlick_ggx;
 uniform vec4 paint : source_color = vec4(0.8, 0.8, 0.8, 1.0);
 uniform float metallic : hint_range(0.0, 1.0) = 0.35;
 uniform float roughness : hint_range(0.0, 1.0) = 0.28;
-uniform float fresnel_min : hint_range(0.0, 1.0) = 0.07;  // head-on reflection (glass: more)
+uniform float fresnel_min : hint_range(0.0, 1.0) = 0.04;  // head-on clear-coat reflection (real: 4%)
 uniform float reflect_mul = 1.0;
 uniform float pearl : hint_range(0.0, 1.0) = 0.0;  // colour shifts toward a second hue at glancing angles
 
@@ -88,12 +88,16 @@ void fragment() {
 		// lamps on the back half are tail lights: red lenses whatever the texture says
 		float rear = smoothstep(0.4, 0.8, car_pos.z) * m.a;
 		alb = mix(alb, vec3(0.4, 0.02, 0.02) * (0.6 + lum_t), rear);
+		// and on the front half, clear headlamp lenses (the generated tint, often pink or blue, dropped)
+		alb = mix(alb, mix(vec3(lum_t), tx, 0.2), (1.0 - smoothstep(0.4, 0.8, car_pos.z)) * m.a);
 		ALBEDO = alb * COLOR.rgb;   // baked contact shadows (import_mint.py)
 		METALLIC = mix(mix(mix(0.15, METALLIC, m.r), 0.1, m.g), rim_metallic, m.b);
 		ROUGHNESS = mix(mix(mix(0.55, ROUGHNESS, m.r), 0.06, m.g), rim_roughness, m.b);
-		f_min = mix(mix(0.03, fresnel_min, m.r), 0.08, m.g);
-		refl = mix(mix(0.35, reflect_mul, m.r), 0.85, m.g) * seam;
-		lamp = mix(tx * m.a * head_glow, vec3(1.0, 0.06, 0.03) * (0.4 + lum_t) * m.a * tail_glow,
+		f_min = mix(mix(0.03, fresnel_min, m.r), 0.05, m.g);
+		refl = mix(mix(0.3, reflect_mul, m.r), 0.9, m.g) * seam;
+		// headlamps glow white-ish whatever tint the generated texture gave the lens
+		vec3 head_col = mix(vec3(lum_t), tx, 0.25);
+		lamp = mix(head_col * m.a * head_glow, vec3(1.0, 0.06, 0.03) * (0.4 + lum_t) * m.a * tail_glow,
 				smoothstep(0.4, 0.8, car_pos.z));
 	}
 
@@ -116,8 +120,11 @@ void fragment() {
 	// (rebuilt hulls with a detail map are fair: they keep a crisper horizon)
 	float soft = textured ? (has_normal_tex ? 0.07 : 0.14) : 0.0;
 	vec3 env = textured ? mix(road, sky, smoothstep(-soft, soft, h)) : (h > 0.0 ? sky : road);
-	// The bright band where the sky meets the land: the line that makes paint read as glossy.
-	env += car_sky_horizon.rgb * (textured ? 0.3 : 0.5) * (1.0 - smoothstep(0.0, 0.035 + soft, abs(h - 0.02)));
+	// (Untextured parts only: a bright band where the sky meets the land. Real paint
+	// reflects what is there, the panorama, so textured cars get no invented band.)
+	if (!textured) {
+		env += car_sky_horizon.rgb * 0.5 * (1.0 - smoothstep(0.0, 0.035, abs(h - 0.02)));
+	}
 
 	float nv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	// Pearl: the base colour slides toward a cooler, lighter hue at the edges,
@@ -125,8 +132,12 @@ void fragment() {
 	float edge = pearl * (1.0 - nv);
 	ALBEDO = mix(ALBEDO, ALBEDO.brg * 0.5 + ALBEDO * 0.5 + vec3(0.06, 0.08, 0.12), edge);
 	env *= mix(vec3(1.0), vec3(0.9, 1.0, 1.25), pearl);
+	// Clear coat (Schlick, f0 = 4%): the one sharp reflection on top. The base coat
+	// under it is lit by the engine (its own, rougher sky reflection included), and
+	// gets what the coat reflects away. (Before: the sky was reflected twice, with an
+	// invented horizon band: the plastic, over-shiny look.)
 	float fresnel = f_min + (1.0 - f_min) * pow(1.0 - nv, 5.0);
-	// Darker paint shows its reflection more (as real clear coat does).
-	float lum = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
-	EMISSION = env * fresnel * car_reflect * refl * mix(1.0, 0.55, lum) * COLOR.r + lamp;
+	float coat = clamp(fresnel * car_reflect * refl, 0.0, 1.0);
+	ALBEDO *= 1.0 - coat;
+	EMISSION = env * coat * COLOR.r + lamp;
 }
