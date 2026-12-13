@@ -834,8 +834,23 @@ func _warm_up() -> void:
 		l.global_position = hide_at + Vector3(0, 2.0, 0)
 		l.rotation.x = deg_to_rad(90.0 if kind == "spot_up" else -90.0)
 		temp.append(l)
-	for i in 3:
+	# The NEAR MISS popup: its outlined text at popup size was drawn for the
+	# first time at the first near miss and could stall ~100 ms on OpenGL
+	# (outline shader + every letter rasterised). Draw it now, invisibly,
+	# with every character the popups use, in both sizes.
+	var glyphs := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 +-%·!,."
+	hud._popup_root.modulate.a = 0.004
+	var warm: Array[Node] = []
+	for big in [true, false]:
+		hud.popup(glyphs, glyphs, Color.WHITE, big)
+		warm.append(hud._popup_root.get_child(-1))
 		await get_tree().process_frame
+	for i in 2:
+		await get_tree().process_frame
+	for c in warm:
+		if is_instance_valid(c):
+			c.queue_free()
+	hud._popup_root.modulate.a = 1.0
 	player_view.set_brake(false)
 	player_view.set_headlights(_lights_on)
 	for ti in _pools:  # a run may have started meanwhile and taken some

@@ -44,18 +44,22 @@ const ENVS := {
 		"fog": Color(0.84, 0.86, 0.88), "fog_density": 0.0010, "exposure": 1.18, "ambient": 1.35,
 		"trees": Color(0.92, 0.96, 0.86), "lamps": 0.0, "night": false,
 		"sat": 1.16, "contrast": 1.1, "bright": 1.0,
+		"skyline": [Color(0.38, 0.44, 0.54), 0.38, 0.0],
 		"car_sky": [Color(0.28, 0.48, 0.9), Color(0.9, 0.92, 0.95), Color(0.07, 0.07, 0.08), 0.95]},
 	"sunset": {"name": "Golden Hour", "sky": "res://assets/env/sky_sunset.hdr", "u": 0.603, "v": 0.408,
 		"yaw": 25.0, "sky_energy": 1.15, "sun_energy": 2.1, "sun_color": Color(1.0, 0.72, 0.42),
 		"fog": Color(0.80, 0.70, 0.62), "fog_density": 0.0015, "exposure": 1.05, "ambient": 0.9,
 		"trees": Color(0.62, 0.58, 0.5), "lamps": 0.0, "night": false,
 		"sat": 1.22, "contrast": 1.12, "bright": 1.0,
+		"skyline": [Color(0.2, 0.16, 0.18), 0.42, 0.55],
+		"grade": [Color(0.58, 0.49, 0.38), Color(1.0, 0.93, 0.8)],
 		"car_sky": [Color(0.32, 0.42, 0.68), Color(1.0, 0.72, 0.45), Color(0.07, 0.06, 0.06), 1.0]},
 	"night": {"name": "Night", "sky": "res://assets/env/sky_night.hdr", "u": 0.599, "v": 0.404,
 		"yaw": 110.0, "sky_energy": 0.15, "sun_energy": 0.22, "sun_color": Color(0.62, 0.72, 1.0),
 		"fog": Color(0.035, 0.045, 0.07), "fog_density": 0.0045, "exposure": 1.35, "ambient": 1.1,
 		"trees": Color(0.07, 0.08, 0.1), "lamps": 1.0, "night": true,
 		"sat": 1.15, "contrast": 1.06, "bright": 1.0, "moon": Color(0.34, 0.42, 0.6),
+		"skyline": [Color(0.03, 0.035, 0.05), 0.1, 1.6],
 		"car_sky": [Color(0.02, 0.03, 0.06), Color(0.2, 0.22, 0.3), Color(0.015, 0.015, 0.02), 1.1]},
 }
 
@@ -73,6 +77,7 @@ var shifted_total := 0.0
 var font: Font
 
 var _follow: Array[Node3D] = []
+var _skyline_mat: ShaderMaterial
 var _snapped: Array = []   # [node, period]
 var _chunks: Array[Dictionary] = []
 var _tree_meshes: Array[Mesh] = []
@@ -120,6 +125,7 @@ func build() -> void:
 	_build_environment()
 	_build_roads()
 	_build_terrain()
+	_build_skyline()
 	_build_barriers()
 	_build_poles()
 	_build_trees()
@@ -254,6 +260,29 @@ func _build_roads() -> void:
 	var w := BARRIER_X * 2.0 + 0.6
 	_strip(w, 0.0, _road_material(0.0)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_strip(w, OPP_CENTER, _road_material(OPP_CENTER)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## A city skyline round the horizon (shaders/skyline.gdshader): a camera-
+## centred open cylinder just inside the far plane, following the player.
+func _build_skyline() -> void:
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 820.0
+	cyl.bottom_radius = 820.0
+	cyl.height = 200.0
+	cyl.radial_segments = 96
+	cyl.rings = 1
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	_skyline_mat = ShaderMaterial.new()
+	_skyline_mat.shader = load("res://shaders/skyline.gdshader")
+	var mi := MeshInstance3D.new()
+	mi.mesh = cyl
+	mi.material_override = _skyline_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position.y = 94.0   # band from 6 m below the ground line to 194 m up
+	mi.extra_cull_margin = 100.0
+	add_child(mi)
+	_follow.append(mi)
 
 
 func _build_terrain() -> void:
@@ -657,6 +686,23 @@ func apply_env(name: String) -> void:
 	else:
 		environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	base_saturation = e["sat"]
+	# Colour grade: per-channel curves (warm for golden hour). Always set, a
+	# neutral one by day and night, so the post-process shader never changes
+	# version mid-game (that would compile on first use: a stutter).
+	var gr: Array = e.get("grade", [Color(0.5, 0.5, 0.5), Color.WHITE])
+	var g := Gradient.new()
+	g.set_color(0, Color.BLACK)
+	g.set_color(1, gr[1])
+	g.add_point(0.5, gr[0])
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	gt.width = 256
+	environment.adjustment_color_correction = gt
+	var sl: Array = e["skyline"]
+	_skyline_mat.set_shader_parameter("tower_color", sl[0])
+	_skyline_mat.set_shader_parameter("haze_color", e["fog"])
+	_skyline_mat.set_shader_parameter("haze", sl[1])
+	_skyline_mat.set_shader_parameter("windows", sl[2])
 	# What car paint reflects (shaders/car_paint.gdshader).
 	var cs: Array = e["car_sky"]
 	RenderingServer.global_shader_parameter_set("car_sky_top", cs[0])
