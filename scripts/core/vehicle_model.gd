@@ -17,6 +17,9 @@ var steer_response := 10.0  ## 1/s, how fast lateral velocity follows input
 var lat_grip := 30.0        ## m/s², max change of lateral velocity
 var min_speed := 11.0       ## the car never fully stops on the highway
 var power_speed := 26.0     ## m/s where full acceleration starts to fall off
+## Nitro 0..1: lifts the speed cap by NITRO_TOP and adds a hard shove.
+var boost := 0.0
+const NITRO_TOP := 0.22
 
 var speed := 20.0
 var x := 0.0
@@ -40,14 +43,20 @@ func configure(stats: Dictionary) -> void:
 func step(dt: float, throttle: float, brake: float, steer: float) -> void:
 	var prev_speed := speed
 	var a: float
+	var cap := top_speed * (1.0 + NITRO_TOP * boost)
 	if brake > 0.0:
 		a = -brake_decel * brake
 	else:
-		var r := speed / top_speed
+		var r := minf(speed / cap, 1.0)
 		var drive := accel * minf(1.0, power_speed / maxf(speed, 1.0)) * (1.0 - r * r) * throttle
+		# Nitro shove: strong until just below the raised cap, then eases off.
+		drive += 12.0 * boost * clampf((cap - speed) / (cap * 0.08), 0.0, 1.0)
 		var drag := (0.6 + 0.0003 * speed * speed) * (1.0 - throttle)
 		a = drive - drag
-	speed = clampf(speed + a * dt, min_speed, top_speed)
+	if speed > cap:   # nitro ran out: ease back down to the normal top speed
+		speed = maxf(cap, speed - 5.0 * dt)
+	else:
+		speed = clampf(speed + a * dt, min_speed, cap)
 	long_accel = (speed - prev_speed) / dt
 
 	# Input reaches the wheels in ~0.03 s: just enough to take the edge off a

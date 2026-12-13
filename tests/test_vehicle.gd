@@ -119,3 +119,20 @@ func test_cockpit_wheel_turns_smoothly() -> void:
 	t.check(trace[18] > 0.85, "most of the way after 0.3 s (%.2f)" % trace[18])
 	t.check(trace.max() <= 1.0001, "no overshoot (%.3f)" % trace.max())
 	c.free()
+
+
+func test_nitro_beats_top_speed_then_eases_back() -> void:
+	var m := VehicleModel.new()
+	m.speed = m.top_speed
+	m.boost = 1.0
+	for i in 180:   # 3 s of nitro
+		m.step(1.0 / 60.0, 1.0, 0.0, 0.0)
+	t.check(m.speed > m.top_speed * 1.12, "nitro pushes past top speed (%.1f vs %.1f)" % [m.speed, m.top_speed])
+	t.check(m.speed <= m.top_speed * (1.0 + VehicleModel.NITRO_TOP) + 0.01, "but not past the nitro cap")
+	m.boost = 0.0
+	var before := m.speed
+	m.step(1.0 / 60.0, 1.0, 0.0, 0.0)
+	t.check(before - m.speed < 0.2, "no sudden drop when it runs out")
+	for i in 600:
+		m.step(1.0 / 60.0, 1.0, 0.0, 0.0)
+	t.check(absf(m.speed - m.top_speed) < 0.01, "back to normal top speed")

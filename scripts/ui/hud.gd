@@ -10,6 +10,8 @@ signal menu_pressed
 signal end_pressed
 signal pause_pressed
 signal camera_pressed
+## The NITRO button was tapped.
+signal nitro_pressed
 signal resume_pressed
 signal restart_pressed
 ## Pause menu text-size buttons: -1 smaller, +1 larger.
@@ -28,6 +30,19 @@ var steer_axis := 0.0
 var brake_held := false
 var gas_held := false
 var horn_held := false
+## Nitro charge 0..1 and whether a boost is burning (drawn on the button).
+var nitro_charge := 0.0:
+	set(v):
+		if absf(v - nitro_charge) > 0.004 or (v >= 1.0) != (nitro_charge >= 1.0):
+			nitro_charge = v
+			if _controls:
+				_controls.queue_redraw()
+var nitro_active := false:
+	set(v):
+		if v != nitro_active:
+			nitro_active = v
+			if _controls:
+				_controls.queue_redraw()
 var mph := false
 var steer_mode := "buttons"   ## "buttons" (arrows) | "wheel" | "tilt" (GYRO, no steering on screen)
 var auto_gas := false
@@ -331,6 +346,21 @@ func _arrow_rects() -> Dictionary:
 	return {"left": left, "right": right}
 
 
+## NITRO: a round button left of the speedometer, in reach of the right thumb.
+func _nitro_center() -> Vector2:
+	var gc := _gauge_center()
+	var c := Vector2(gc.x - _gauge_radius() - 50.0 * _k(), gc.y + _gauge_radius() * 0.45)
+	if steer_mode == "tilt":
+		# GYRO: the whole lower right is the gas pedal; sit above it, so a
+		# thumb going for the gas never fires the nitro instead.
+		c.y = minf(c.y, get_viewport_rect().size.y * 0.45 - _nitro_radius() * 1.4)
+	return c
+
+
+func _nitro_radius() -> float:
+	return 40.0 * _k()
+
+
 func _horn_center() -> Vector2:
 	var a := _arrow_rects()
 	return Vector2((a["left"].end.x + a["right"].position.x) * 0.5, a["left"].position.y - 52.0 * _k())
@@ -449,6 +479,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _press(index: int, p: Vector2) -> void:
+	if p.distance_to(_nitro_center()) < _nitro_radius() * 1.25:
+		nitro_pressed.emit()
+		return
 	var hit := _wheel_hit(p)
 	if hit == "horn" and _horn_touch == -1:
 		_horn_touch = index
@@ -535,6 +568,27 @@ func _draw_controls() -> void:
 	if not auto_gas:
 		_draw_pedal(r["gas"], gas_held, "GAS", 7)
 	_draw_pedal(r["brake"], brake_held, "BRAKE", 4)
+	_draw_nitro()
+
+
+func _draw_nitro() -> void:
+	var ci := _controls
+	var c := _nitro_center()
+	var rad := _nitro_radius()
+	var full := nitro_charge >= 1.0
+	var blue := Color(0.3, 0.7, 1.0)
+	ci.draw_circle(c, rad, Color(0.04, 0.08, 0.16, 0.75 if (full or nitro_active) else 0.45))
+	ci.draw_arc(c, rad, 0.0, TAU, 40, Color(1, 1, 1, 0.18), 3.0 * _k(), true)
+	if nitro_charge > 0.0:
+		ci.draw_arc(c, rad, -PI * 0.5, -PI * 0.5 + TAU * nitro_charge, 48,
+				Color(blue, 1.0 if full else 0.75), 5.0 * _k(), true)
+	if full and not nitro_active:
+		ci.draw_arc(c, rad + 5.0 * _k(), 0.0, TAU, 40, Color(blue, 0.35), 4.0 * _k(), true)
+	var fs := int(20 * _k())
+	var txt := "NITRO"
+	var ts := BOLD.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var col := Color(0.75, 0.9, 1.0) if (full or nitro_active) else Color(1, 1, 1, 0.55)
+	ci.draw_string(BOLD, c + Vector2(-ts.x * 0.5, fs * 0.36), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 func _draw_wheel() -> void:

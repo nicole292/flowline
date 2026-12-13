@@ -38,6 +38,7 @@ extends Node3D
 ##   --memlog          with --bench: print memory every ~10 s (leak hunting)
 ##   --pause-at=S      open the pause menu at S seconds (screenshots)
 ##   --pop-at=S        show the exhaust flame from S seconds on (screenshots)
+##   --nitro-at=S      fill the nitro charge at S seconds (the autopilot fires it)
 ##   --skin=TONE       hand skin tone in the cockpit view (light medium tan brown dark)
 
 enum State { MENU, PLAYING, PAUSED, CRASHING, RESULTS }
@@ -87,6 +88,13 @@ var _flash: ColorRect
 var _fx: ColorRect
 var _fx_flow := 0.0
 var _paint_refl := -1.0
+## Nitro: charge 0..1 filled by near misses; _nitro_t > 0 while a boost burns.
+var _nitro := 0.0
+var _nitro_t := 0.0
+var _nitro_ready_popup := false   # show NITRO READY once the near-miss popup has had its moment
+var _nitro_ready_wait := 0.0
+const NITRO_TIME := 3.2
+const NITRO_PER_PASS := [0.2, 0.3, 0.4]   # near miss, close call, insane (tiers)
 var _showroom: MeshInstance3D
 var _fx_time := 0.0
 var _scraping := false
@@ -266,6 +274,7 @@ func _ready() -> void:
 	hud.add_child(_fps_label)
 	hud.pause_pressed.connect(func(): audio.click(); set_paused(true))
 	hud.camera_pressed.connect(func(): audio.click(); _cycle_camera())
+	hud.nitro_pressed.connect(_fire_nitro)
 	hud.resume_pressed.connect(func(): audio.click(); set_paused(false))
 	hud.popup_size_step.connect(_step_popup_size)
 	hud.restart_pressed.connect(func(): audio.click(); restart())
@@ -318,7 +327,7 @@ func _setup_input() -> void:
 	var binds := {
 		"steer_left": [KEY_LEFT, KEY_A], "steer_right": [KEY_RIGHT, KEY_D],
 		"brake": [KEY_DOWN, KEY_S, KEY_SPACE], "pause": [KEY_ESCAPE, KEY_P],
-		"gas": [KEY_UP, KEY_W], "horn": [KEY_H], "camera": [KEY_C],
+		"gas": [KEY_UP, KEY_W], "horn": [KEY_H], "camera": [KEY_C], "nitro": [KEY_SHIFT, KEY_N],
 	}
 	for action in binds:
 		if InputMap.has_action(action):
@@ -531,6 +540,7 @@ func start_run(m := "endless", e := "day") -> void:
 	menu.visible = false
 	_showroom.visible = false
 	score = ScoreModel.new()
+	_reset_nitro()
 	state = State.PLAYING
 	_mark_driving(true)
 	_show_car(save.selected_car, CarCatalog.paint_for(save.selected_car, save.paint_index(save.selected_car)),
@@ -1150,6 +1160,60 @@ func _check_motion(dt: float) -> void:
 		hud.popup("GYRO NOT AVAILABLE HERE", "Switched to the arrow buttons", Color(1.0, 0.75, 0.3), true)
 
 
+## Starts a boost when the charge is full (NITRO button, Shift or N).
+func _reset_nitro() -> void:
+	_nitro_ready_popup = false
+	_nitro_ready_wait = 0.0
+	_nitro = 0.0
+	_nitro_t = 0.0
+	model.boost = 0.0
+	camera.boost = 0.0
+	player_view.set_nitro(false)
+	hud.nitro_charge = 0.0
+	hud.nitro_active = false
+
+
+func _fire_nitro() -> void:
+	if state != State.PLAYING or get_tree().paused or _nitro < 1.0 or _nitro_t > 0.0:
+		return
+	_nitro = 0.0
+	_nitro_t = NITRO_TIME
+	audio.flow_started()
+	camera.kick(0.35, 0.0)
+	_vibrate(40)
+	hud.popup("NITRO", "", Color(0.45, 0.78, 1.0), true)
+
+
+## Burns the boost down (braking cancels it) and drives every nitro effect.
+func _update_nitro(dt: float, brake: float) -> void:
+	if _args.has("nitro-at") and _run_time >= float(_args["nitro-at"]):
+		_args.erase("nitro-at")   # harness: full charge at S seconds (the autopilot fires it)
+		_nitro = 1.0
+	if Input.is_action_just_pressed("nitro") or (_args.has("autopilot") and _nitro >= 1.0):
+		_fire_nitro()
+	if _nitro_t > 0.0:
+		_nitro_t = 0.0 if brake > 0.0 else maxf(0.0, _nitro_t - dt)
+		if _nitro_t <= 0.0:
+			player_view.set_nitro(false)
+	if _nitro_ready_popup:
+		_nitro_ready_wait += dt
+		if _nitro_ready_wait > 0.9:
+			_nitro_ready_popup = false
+			_nitro_ready_wait = 0.0
+			if _nitro >= 1.0:
+				var how := "Tap NITRO" if DisplayServer.is_touchscreen_available() else "Press Shift"
+				hud.popup("NITRO READY", how, Color(0.45, 0.78, 1.0))
+	var burning := _nitro_t > 0.0
+	# Ramp in fast, out over the last half second.
+	var target := minf(1.0, _nitro_t / 0.5) if burning else 0.0
+	model.boost = move_toward(model.boost, target, dt * 4.0)
+	camera.boost = model.boost
+	if burning:
+		player_view.set_nitro(true)
+	hud.nitro_charge = _nitro
+	hud.nitro_active = burning
+
+
 func _drive(dt: float) -> void:
 	# Rebase first, before anything is placed this frame: rebasing after the
 	# car was placed but before the camera followed it left the camera 1.2 km
@@ -1157,6 +1221,7 @@ func _drive(dt: float) -> void:
 	_maybe_rebase()
 	var inp := _input_state()
 	var throttle: float = inp[2]
+	_update_nitro(dt, inp[1])
 	model.step(dt, throttle, inp[1], inp[0])
 	_check_motion(dt)
 	_update_horn(dt)
@@ -1225,6 +1290,10 @@ func _drive(dt: float) -> void:
 			camera.kick(0.15 + 0.12 * r["tier"], signf(model.x - ag.x))
 			audio.near_miss(r["tier"], Vector3(ag.x, 0.8, ag.z))
 			_vibrate(12 + 10 * int(r["tier"]))
+			if _nitro_t <= 0.0 and _nitro < 1.0:
+				_nitro = minf(1.0, _nitro + NITRO_PER_PASS[clampi(int(r["tier"]), 0, 2)])
+				if _nitro >= 1.0:
+					_nitro_ready_popup = true
 			if r["flow_started"]:
 				hud.popup("FLOW DRIVE", "All points x2" + ("   ·   car repaired" if r["repaired"] > 0.0 else ""),
 						Hud.FLOW_COL, true)
@@ -1272,7 +1341,7 @@ func _update_fx(dt: float) -> void:
 	_fx_flow = lerpf(_fx_flow, 1.0 if score.flow_active else 0.0, 1.0 - exp(-4.0 * dt))
 	var sf := smoothstep(0.55, 1.0, model.speed / model.top_speed)
 	var m := _fx.material as ShaderMaterial
-	m.set_shader_parameter("speed", sf)
+	m.set_shader_parameter("speed", sf + 0.6 * model.boost)   # nitro: streaks past full
 	m.set_shader_parameter("flow", _fx_flow)
 	m.set_shader_parameter("time_s", _fx_time)
 	world.environment.adjustment_saturation = world.base_saturation + 0.15 * _fx_flow
@@ -1382,6 +1451,7 @@ func _update_wrecks(dt: float) -> void:
 ## camera circles it before the results.
 func _begin_crash(a: TrafficSim.Agent) -> void:
 	state = State.CRASHING
+	_reset_nitro()
 	_cockpit_on = false  # the crash camera circles the car, so show it
 	cockpit.visible = false
 	player_view.set_body_visible(true)

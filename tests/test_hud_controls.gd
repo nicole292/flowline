@@ -153,3 +153,18 @@ func test_arrows_horn_button() -> void:
 	_touch(h, 2, h._horn_center(), false)
 	t.check(not h.horn_held, "released")
 	h.free()
+
+
+func test_nitro_button_fires_and_stays_off_the_pedals() -> void:
+	for mode in ["buttons", "wheel", "tilt"]:
+		var h := Hud.new()
+		t.root.add_child(h)
+		h.set_controls(mode, false)
+		h.show_playing()
+		var fired := [false]
+		h.nitro_pressed.connect(func(): fired[0] = true)
+		_touch(h, 0, h._nitro_center(), true)
+		t.check(fired[0], "%s: tapping NITRO fires it" % mode)
+		t.check(not h.gas_held and not h.brake_held, "%s: and presses no pedal" % mode)
+		h.clear_touches()
+		h.free()

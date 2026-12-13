@@ -7,6 +7,9 @@ extends Camera3D
 ## driver's seat (hood_side moves it off the centre line).
 
 var base_fov := 58.0
+## Nitro 0..1 (game.gd): the view stretches wider while it burns.
+var boost := 0.0
+const NITRO_FOV := 11.0
 var max_fov := 74.0
 var distance := 6.4
 var height := 2.35
@@ -69,7 +72,7 @@ func follow(dt: float, target: Vector3, speed: float, top_speed: float,
 	var look := Vector3(lerpf(_x, target.x, 0.6), target.y + 0.85, target.z - look_ahead - sf * speed_look)
 	look_at(look)
 	rotate_object_local(Vector3.BACK, -lat_vel * 0.006)
-	fov = lerpf(fov, base_fov + (max_fov - base_fov) * sf * sf, 1.0 - exp(-3.0 * dt))
+	fov = lerpf(fov, base_fov + (max_fov - base_fov) * sf * sf + NITRO_FOV * boost, 1.0 - exp(-3.0 * dt))
 
 
 func _follow_hood(dt: float, target: Vector3, speed: float, sf: float, lat_vel: float) -> void:
@@ -87,4 +90,4 @@ func _follow_hood(dt: float, target: Vector3, speed: float, sf: float, lat_vel: 
 	global_position += _kick * 0.4 + shake
 	look_at(global_position + fwd * 30.0 + Vector3(0, -hood_drop, 0))
 	rotate_object_local(Vector3.BACK, -lat_vel * 0.004 + lean)
-	fov = lerpf(fov, hood_fov + 14.0 * sf * sf, 1.0 - exp(-3.0 * dt))
+	fov = lerpf(fov, hood_fov + 14.0 * sf * sf + NITRO_FOV * 0.7 * boost, 1.0 - exp(-3.0 * dt))

@@ -31,6 +31,8 @@ const PAINT_SHADER := preload("res://shaders/car_paint.gdshader")
 const FLAME_SHADER := preload("res://shaders/exhaust_flame.gdshader")
 var _flames: Array[ShaderMaterial] = []
 var _flame_k := 0.0
+var _flame_nodes: Array[MeshInstance3D] = []
+var _flame_base: Array[Transform3D] = []
 var _rim: StandardMaterial3D
 var _lights: Array[SpotLight3D] = []
 ## Player car: its headlights and brake glow always exist and are only
@@ -228,6 +230,8 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 ## exhaust_pop() and fading out in animate().
 func _add_flames() -> void:
 	_flames.clear()
+	_flame_nodes.clear()
+	_flame_base.clear()
 	_flame_k = 0.0
 	if not persistent_lights:   # the player's car only
 		return
@@ -250,6 +254,23 @@ func _add_flames() -> void:
 			# The quad's top edge (UV.y 0) at the pipe, the tip further back (+Z).
 			q.transform = Transform3D(Basis(Vector3.BACK, roll) * Basis(Vector3.RIGHT, -PI / 2), tip + Vector3(0, 0, 0.3))
 			_model.add_child(q)
+			_flame_nodes.append(q)
+			_flame_base.append(q.transform)
+
+
+## Nitro burning: the exhaust flame turns blue and stays lit.
+func set_nitro(on: bool) -> void:
+	for m in _flames:
+		m.set_shader_parameter("nitro", 1.0 if on else 0.0)
+	# Twice as long and a bit wider, still starting at the pipe.
+	for i in _flame_nodes.size():
+		var xf := _flame_base[i]
+		if on:
+			var half := 0.31   # half the quad's length (mesh 0.62)
+			xf = Transform3D(xf.basis.scaled_local(Vector3(1.35, 2.0, 1.0)), xf.origin + Vector3(0, 0, half))
+		_flame_nodes[i].transform = xf
+	if on:
+		_flame_k = maxf(_flame_k, 0.85 + 0.15 * randf())
 
 
 ## A pop (1.0) or a crackle (~0.4) from the exhaust.
