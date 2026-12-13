@@ -710,6 +710,9 @@ func apply_env(name: String) -> void:
 	RenderingServer.global_shader_parameter_set("car_ground", cs[2])
 	car_reflect = cs[3]
 	RenderingServer.global_shader_parameter_set("car_reflect", car_reflect)
+	RenderingServer.global_shader_parameter_set("car_env", _sky_mat.panorama)
+	RenderingServer.global_shader_parameter_set("car_env_energy", e["sky_energy"] * e.get("car_env", 0.8))
+	RenderingServer.global_shader_parameter_set("car_env_yaw", environment.sky_rotation.y)
 	environment.adjustment_saturation = base_saturation
 	environment.adjustment_contrast = e["contrast"]
 	environment.adjustment_brightness = e["bright"]
@@ -807,6 +810,7 @@ func update_curve(cam_z: float) -> void:
 	# Turning right swings the sky (and the sun) to the left.
 	var h := curve.heading(u_cam)
 	environment.sky_rotation = Vector3(0, _base_sky_yaw + h, 0)
+	RenderingServer.global_shader_parameter_set("car_env_yaw", _base_sky_yaw + h)
 	sun.basis = Basis(Vector3.UP, h) * _base_sun_basis
 	tunnel_t = curve.tunnel_depth(u_cam)
 	sun.light_energy = _base_sun_energy * (1.0 - 0.85 * tunnel_t)

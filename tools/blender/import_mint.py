@@ -684,16 +684,46 @@ def build(name, cfg):
     body.parent = root
     for o in wobjs.values():
         o.parent = root
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in bpy.context.scene.objects:
-        o.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=os.path.join(OUT_DIR, name + ".glb"), export_format="GLB",
-                              use_selection=True, export_apply=True, export_yup=True)
+    # contact shadows (gaps, arches, sills, under the body) as a colour attribute:
+    # the paint shader darkens the albedo and the reflections with it
+    bc.bake_ao(dict(L=cfg["L"]))
+    soften_ao()
+    bc.export(root, os.path.join(OUT_DIR, name + ".glb"))
     tris = sum(len(p.vertices) - 2 for o in bpy.context.scene.objects if o.type == "MESH" for p in o.data.polygons)
     hw = max(abs(v.co.x) for v in body.data.vertices)
     print("BUILT %s tris=%d width=%.2f height=%.2f" % (name, tris, 2 * hw, max(v.co.z for v in body.data.vertices)))
     preview_material(mat, mask, (0.45, 0.08, 0.75))
     render_previews(name, cfg["L"])
+
+
+def soften_ao(passes=6):
+    """The per-vertex AO bake is noisy on these dense, lumpy meshes (mottled
+    panels): average it over the neighbours, then use only part of it, and
+    less still on the wheels (dark rims look dirty)."""
+    for o in bpy.context.scene.objects:
+        if o.type != "MESH" or "AO" not in o.data.color_attributes:
+            continue
+        me = o.data
+        n = len(me.vertices)
+        attr = me.color_attributes["AO"]
+        c = np.empty(n * 4, dtype=np.float32)
+        attr.data.foreach_get("color", c)
+        ao = c.reshape(n, 4)[:, 0].astype(np.float64)
+        ed = np.empty(len(me.edges) * 2, dtype=np.int64)
+        me.edges.foreach_get("vertices", ed)
+        a, b = ed[0::2], ed[1::2]
+        deg = np.bincount(a, minlength=n) + np.bincount(b, minlength=n) + 1
+        for _ in range(passes):
+            acc = ao.copy()
+            np.add.at(acc, a, ao[b])
+            np.add.at(acc, b, ao[a])
+            ao = acc / deg
+        k = 0.35 if o.name.startswith("Wheel") else 0.75
+        ao = 1.0 - k * (1.0 - ao)
+        out = np.repeat(ao[:, None], 4, axis=1).astype(np.float32)
+        out[:, 3] = 1.0
+        attr.data.foreach_set("color", out.ravel())
+        me.update()
 
 
 def find_bike_wheels(me, fixed=None):
@@ -784,11 +814,11 @@ def build_bike(name, cfg):
     body.parent = root
     for o in wobjs.values():
         o.parent = root
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in bpy.context.scene.objects:
-        o.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=os.path.join(OUT_DIR, name + ".glb"), export_format="GLB",
-                              use_selection=True, export_apply=True, export_yup=True)
+    # contact shadows (gaps, arches, sills, under the body) as a colour attribute:
+    # the paint shader darkens the albedo and the reflections with it
+    bc.bake_ao(dict(L=cfg["L"]))
+    soften_ao()
+    bc.export(root, os.path.join(OUT_DIR, name + ".glb"))
     tris = sum(len(p.vertices) - 2 for o in bpy.context.scene.objects if o.type == "MESH" for p in o.data.polygons)
     print("BUILT %s tris=%d" % (name, tris))
     preview_material(mat, mask, (0.45, 0.08, 0.75))

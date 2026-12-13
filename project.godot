@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="FLOWLINE"
-config/version="42"
+config/version="43"
 config/quit_on_go_back=false
 config/description="Endless highway traffic racer"
 run/main_scene="res://scenes/main.tscn"
@@ -67,4 +67,16 @@ car_ground={
 car_reflect={
 "type": "float",
 "value": 0.6
+}
+car_env={
+"type": "sampler2D",
+"value": "res://assets/env/sky.hdr"
+}
+car_env_yaw={
+"type": "float",
+"value": 0.0
+}
+car_env_energy={
+"type": "float",
+"value": 0.0
 }

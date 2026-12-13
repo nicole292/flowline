@@ -40,6 +40,11 @@ global uniform vec4 car_sky_top;
 global uniform vec4 car_sky_horizon;
 global uniform vec4 car_ground;
 global uniform float car_reflect;
+// The sky panorama itself (the same HDR the sky draws), its yaw and brightness:
+// clouds, sun glow and the tree line on the horizon in the clear coat.
+global uniform sampler2D car_env : filter_linear, repeat_enable;
+global uniform float car_env_yaw;
+global uniform float car_env_energy;
 
 void vertex() {
 	car_pos = VERTEX;
@@ -70,7 +75,7 @@ void fragment() {
 		// lamps on the back half are tail lights: red lenses whatever the texture says
 		float rear = smoothstep(0.4, 0.8, car_pos.z) * m.a;
 		alb = mix(alb, vec3(0.4, 0.02, 0.02) * (0.6 + lum_t), rear);
-		ALBEDO = alb;
+		ALBEDO = alb * COLOR.rgb;   // baked contact shadows (import_mint.py)
 		METALLIC = mix(mix(mix(0.15, METALLIC, m.r), 0.1, m.g), rim_metallic, m.b);
 		ROUGHNESS = mix(mix(mix(0.55, ROUGHNESS, m.r), 0.06, m.g), rim_roughness, m.b);
 		f_min = mix(mix(0.03, fresnel_min, m.r), 0.08, m.g);
@@ -84,6 +89,14 @@ void fragment() {
 	vec3 r = reflect(-v, n);
 	float h = r.y;
 	vec3 sky = mix(car_sky_horizon.rgb, car_sky_top.rgb, sqrt(clamp(h, 0.0, 1.0)));
+	if (car_env_energy > 0.0) {
+		float cy = cos(car_env_yaw), sy = sin(car_env_yaw);
+		vec3 rl = vec3(r.x * cy - r.z * sy, r.y, r.x * sy + r.z * cy);   // into the panorama's frame
+		vec2 puv = vec2(atan(rl.x, -rl.z) / TAU + 0.5, acos(clamp(rl.y, -1.0, 1.0)) / PI);
+		vec3 pano = textureLod(car_env, puv, 0.0).rgb * car_env_energy;
+		pano /= 1.0 + 0.3 * pano;   // the sun: bright, not blinding
+		sky = mix(sky, pano, 0.85);
+	}
 	vec3 road = mix(car_sky_horizon.rgb * 0.35, car_ground.rgb, smoothstep(0.0, 0.12, -h));
 	// Textured (generated) bodies are never perfectly fair: a hard horizon line zigzags
 	// across their panels like smudges, so theirs is a soft gradient.
