@@ -287,6 +287,7 @@ func exhaust_pop(strength: float) -> void:
 ## Patrol car: POLICE on both doors and a light that washes the road in
 ## red and blue as the bar flashes.
 func _dress_police(aabb: AABB) -> void:
+	_paint.set_shader_parameter("keep_texture", true)   # its own black-and-white livery
 	for side in [-1.0, 1.0]:
 		var l := Label3D.new()
 		l.text = "POLICE"

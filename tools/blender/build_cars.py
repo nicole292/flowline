@@ -2068,10 +2068,11 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(PREVIEW_DIR, exist_ok=True)
     extra = [(n, None) for n in list(WRECKS) + ["t_police"] + list(COCKPITS)]
-    # The player cars and the bikes now come from tools/blender/import_mint.py:
+    # The player cars, bikes and traffic now come from tools/blender/import_mint.py:
     # built here only when asked for by name (the old procedural versions).
     mint = {"vanta", "kestrel", "meridian", "brute", "ronin", "halcyon", "solstice", "vortex", "zenith",
-            "raptor", "nomad", "t_moto"}
+            "raptor", "nomad", "t_moto", "t_sedan", "t_hatch", "t_suv", "t_van", "t_pickup", "t_truck", "t_bus",
+            "t_police", "t_sedan_wreck", "t_hatch_wreck", "t_suv_wreck"}
     for name, sp in list(CARS.items()) + list(BIKES.items()) + extra:
         if only and name not in only:
             continue

@@ -463,6 +463,8 @@ static func ui_width_units(win: Vector2) -> float:
 
 ## Loads (or recolours) the car shown in the menu and driven in a run.
 func _show_car(id: String, paint: Color, rim: int, finish := -1, livery := -1) -> void:
+	if _args.has("model"):   # harness: any model on the turntable (traffic, wrecks)
+		id = _args["model"]
 	if _loaded_car != id:
 		player_view.setup(id, paint)
 		_loaded_car = id

@@ -27,4 +27,19 @@ script with their own wheels, plus the game's rider, side stand and plate):
 | nomad | blue-street-motorbike |
 | t_moto (traffic) | red-commuter-motorcycle |
 
-Traffic cars and the cockpits are built by tools/blender/build_cars.py.
+The traffic, the patrol car and the crash-site wrecks too (the wrecks are the
+traffic models crumpled by the script; the patrol car and the bus keep their own
+livery):
+
+| Vehicle | Source model |
+|---|---|
+| t_sedan (and t_sedan_wreck) | silver-sedan-car |
+| t_hatch (and t_hatch_wreck) | blue-hatchback-car |
+| t_suv (and t_suv_wreck) | white-suv |
+| t_van | white-delivery-van |
+| t_pickup | single-cab-pickup-truck |
+| t_truck | white-box-truck |
+| t_bus | city-transit-bus |
+| t_police | black-and-white-police-car |
+
+The cockpits are built by tools/blender/build_cars.py.

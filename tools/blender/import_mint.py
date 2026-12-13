@@ -40,17 +40,46 @@ TEX = 1024
 CARS = {
     # pipes: exhaust tips as fractions of the half width (flames come out of them),
     # pipe_z / plate_z: their heights (m); spokes / twin_spokes: the game wheels' style.
-    "vanta": dict(src="red-sports-car.glb", L=4.48, W=2.12, spokes=5, twin_spokes=True, pipes=[-0.55, 0.55], tail="pair"),
+    "vanta": dict(src="red-sports-car.glb", L=4.48, W=2.12, spokes=5, twin_spokes=True, pipes=[-0.55, 0.55], tail="pair", hue_tol=0.12),
     "kestrel": dict(src="red-hot-hatchback.glb", L=4.06, W=2.02, spokes=6, pipes=[0.55], tail="pair", tail_h=0.09, tail_wrap=0.34),
     "meridian": dict(src="drift-sedan.glb", L=4.86, wheel_slack=0.07, W=2.09, spokes=10, pipes=[-0.62, -0.5, 0.5, 0.62]),
-    "brute": dict(src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6], tail="pair", tail_h=0.08),
+    # (open cockpit: the rebuilt hull folds into it, so this one keeps its own mesh)
+    "brute": dict(src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6], tail="pair", tail_h=0.08,
+                  remesh=False),
     "ronin": dict(src="1990s-tuner-coupe.glb", L=4.45, W=2.15, paint=(0.40, 0.56, 0.80), spokes=6, twin_spokes=True,
                   pipes=[-0.08, 0.08], tail_band=(0.72, 0.95)),
-    "halcyon": dict(src="grand-tourer-coupe.glb", L=4.76, glass_zone=[(0.18, 0.67, 1.06), (0.04, 0.2, 0.97, 0.52)], W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6], tail="bar", plate_z=0.6),
+    "halcyon": dict(src="grand-tourer-coupe.glb", L=4.76, glass_zone=[(0.18, 0.67, 0.99), (0.04, 0.2, 0.97, 0.52)], W=2.17, paint=(0.40, 0.33, 0.34), tol=0.24, spokes=10, twin_spokes=True, pipes=[-0.6, -0.48, 0.48, 0.6], tail="bar", plate_z=0.6),
     "solstice": dict(src="purple-sports-car.glb", L=4.56, W=2.22, spokes=10, pipes=[-0.5, 0.5]),
     "vortex": dict(src="green-sports-car.glb", L=4.72, W=2.28, spokes=6, twin_spokes=True, pipes=[-0.1, 0.1]),
     "zenith": dict(src="blue-sports-car.glb", L=4.92, glass_zone=(0.33, 0.73, 1.05), W=2.26, paint=(0.21, 0.28, 0.54), spokes=10, pipes=[]),
 }
+
+# Traffic (the game repaints them at random): lighter hulls, no exhausts.
+# Wrecks are the same models crumpled at one end (crush: end, side, seed);
+# the patrol car keeps its own livery and gets a flashing light bar.
+T = "../mint_traffic/"
+TRAFFIC = {
+    "t_sedan": dict(src=T + "silver-sedan-car.glb", L=4.65, W=1.80, spokes=5, paint=(0.70, 0.715, 0.73), tol=0.16),
+    "t_hatch": dict(src=T + "blue-hatchback-car.glb", L=3.95, W=1.74, spokes=5),
+    "t_suv": dict(src=T + "white-suv.glb", L=4.75, W=1.93, spokes=6, H=1.80, H_from=0.9),
+    "t_van": dict(src=T + "white-delivery-van.glb", L=5.25, W=2.00, spokes=5),
+    "t_pickup": dict(src=T + "single-cab-pickup-truck.glb", L=5.35, W=1.96, spokes=6),
+    "t_truck": dict(src=T + "white-box-truck.glb", L=7.6, W=2.30, spokes=10, hull_res=(110, 64), plate_z=0.72, tail="pair", tail_z=0.8, tail_h=0.1, H=3.45, glass_from=0.7,
+                    flip=True),
+    "t_bus": dict(src=T + "city-transit-bus.glb", L=12.0, W=2.50, spokes=10, hull_res=(150, 64), plate_z=0.6,
+                  H=3.2, keep_livery=True),
+    "t_police": dict(src="../mint_police/black-and-white-police-car.glb", L=4.65, W=1.80, spokes=5,
+                     keep_livery=True, siren=True),
+}
+for _id, _c in TRAFFIC.items():
+    _c.setdefault("hull_res", (80, 64))
+    _c.setdefault("pipes", [])
+    _c["traffic"] = True
+for _w, (_b, _end, _side, _seed) in {"t_sedan_wreck": ("t_sedan", "front", 1.0, 11),
+                                    "t_hatch_wreck": ("t_hatch", "rear", -1.0, 12),
+                                    "t_suv_wreck": ("t_suv", "front", -1.0, 13)}.items():
+    TRAFFIC[_w] = dict(TRAFFIC[_b], crush=(_end, _side, _seed))
+CARS.update(TRAFFIC)
 
 # Motorcycles: rider placement measured on each model (at L=2.05): grip (x, y, z)
 # of the right grip, pelvis on the seat, right ankle on the peg; plate (y, z).
@@ -66,7 +95,7 @@ BIKES = {
 }
 
 # face label bits, rasterised into texture space
-HUB, TYRE, UPPER, REAR, FRONT, BODY, ZONE, TAILBAND = 1, 2, 4, 8, 16, 32, 64, 128
+HUB, TYRE, UPPER, REAR, FRONT, BODY, ZONE, TAILBAND, FILL, TOP, NOGLASS, SIDE = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048
 
 
 def clear():
@@ -106,8 +135,16 @@ def import_car(cfg):
     sx = cfg["W"] / ((mx[0] - mn[0]) * s) if cfg.get("W") else 1.0
     # Mint models point their nose down -Y; the game's cars point +Y.
     centre = Vector(((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, mn[2]))
-    me.transform(Matrix.Rotation(math.pi, 4, "Z") @ Matrix.Diagonal((s * sx, s, s, 1.0)) @ Matrix.Translation(-centre))
+    me.transform(Matrix.Rotation(0.0 if cfg.get("flip") else math.pi, 4, "Z") @ Matrix.Diagonal((s * sx, s, s, 1.0)) @ Matrix.Translation(-centre))
     print("width scale %.2f" % sx)
+    if cfg.get("H"):   # generated trucks run tall: lower everything above the wheels (they stay round)
+        z0 = cfg.get("H_from", 1.2)
+        top = (mx[2] - mn[2]) * s
+        k = (cfg["H"] - z0) / (top - z0)
+        for v in me.vertices:
+            if v.co.z > z0:
+                v.co.z = z0 + (v.co.z - z0) * k
+        print("height %.2f -> %.2f" % (top, cfg["H"]))
     me.update()
     body.name = "Body"
     cut = cfg.get("cut_tail")   # (metres from the tail, below this height): e.g. a drag car's wheelie bar
@@ -184,7 +221,7 @@ def wheel_of(face_verts, centre, wheels, slack=0.0):
     return None
 
 
-def face_labels(me, wheels, slack=0.0, zone=None, band=None):
+def face_labels(me, wheels, slack=0.0, zone=None, band=None, fill=None, glass_from=None):
     zones = [] if not zone else ([zone] if isinstance(zone[0], (int, float)) else list(zone))
     H = max(v.co.z for v in me.vertices)
     ys = [v.co.y for v in me.vertices]
@@ -217,6 +254,14 @@ def face_labels(me, wheels, slack=0.0, zone=None, band=None):
             narrow = len(zn) > 3   # 4th value: only within this fraction of the half width (flat glass allowed)
             if zn[0] < t < zn[1] and c.z > zn[2] and (abs(c.x) < zn[3] * hw if narrow else p.normal.z < 0.92):
                 b |= ZONE
+        if glass_from is not None and t < glass_from:
+            b |= NOGLASS   # e.g. a truck's box: windows only in the cab
+        if p.normal.z > 0.55:
+            b |= TOP
+        if abs(p.normal.x) > 0.75 and not b & (FRONT | REAR) and c.z > 0.3:
+            b |= SIDE   # door and flank panels
+        if fill is not None and fill[p.index]:
+            b |= FILL   # rebuilt surface away from the original: nothing reliable to project
         labels[p.index] = b
     return labels, owner
 
@@ -363,7 +408,8 @@ def make_textures(name, img, lab, fid, cfg):
     if ref_sat > 0.3:   # a coloured car: paint is "this hue, clearly coloured" (smudges, shade and all)
         dh = np.abs(hue(rgb) - float(hue(ref)))
         dh = np.minimum(dh, 1 - dh)
-        paint = np.clip((0.07 - dh) / 0.03, 0, 1) * np.clip((sat - 0.45 * ref_sat) / (0.15 * ref_sat), 0, 1) \
+        ht = cfg.get("hue_tol", 0.07)
+        paint = np.clip((ht - dh) / 0.03, 0, 1) * np.clip((sat - 0.45 * ref_sat) / (0.15 * ref_sat), 0, 1) \
             * (mx > 0.08) * ~wheel
     else:   # white / grey / black car: close to the colour itself
         paint = np.clip((tol - dist) / (0.35 * tol), 0, 1) * ~wheel
@@ -380,6 +426,13 @@ def make_textures(name, img, lab, fid, cfg):
     glass_face = (hits / np.maximum(total, 1)) > 0.5
     window = np.zeros_like(valid)
     window[valid] = glass_face[fid[valid]]
+    # no lone window specks (a single misjudged tile reads as a hole in the paint)
+    opened = window.copy()
+    for _ in range(3):
+        opened = ~grow(~opened)
+    for _ in range(3):
+        opened = grow(opened)
+    window &= opened
     window |= (lab & ZONE) > 0
     if cfg.get("bike"):   # dark seats, tanks and engines are not windows
         window = (lab & ZONE) > 0
@@ -409,15 +462,40 @@ def make_textures(name, img, lab, fid, cfg):
     face_paint = np.zeros_like(valid)
     face_paint[valid] = pf[fid[valid]] > 0.55
     paint = np.maximum(paint, ((closed | face_paint) & fillable).astype(np.float32))
+    paint = np.maximum(paint, (((lab & FILL) > 0) & ~window).astype(np.float32))
     paint = paint * ~window   # a window triangle is all glass
     glass = np.maximum((upper & glassy & ~wheel).astype(np.float32) * (1 - paint), window.astype(np.float32))
     if cfg.get("bike"):
         glass = window.astype(np.float32)
+    if cfg.get("clean_edges"):
+        # clean outlines: blur (only over texels the car uses), then re-sharpen,
+        # so window and paint edges are smooth curves and small flecks vanish
+        vf = valid.astype(np.float32)
+
+        def nblur(m, k):
+            return blur(m * vf, k) / np.maximum(blur(vf, k), 1e-3)
+
+        def sstep(a, b, x):
+            t = np.clip((x - a) / (b - a), 0.0, 1.0)
+            return t * t * (3 - 2 * t)
+        # windows by majority of window-like texels high on the car (not tile by tile)
+        wl = ((winlike & upper) | ((lab & ZONE) > 0)).astype(np.float32)
+        win_f = sstep(0.42, 0.58, nblur(wl, cfg.get("win_blur", 36))) * ((lab & NOGLASS) == 0)
+        # bonnet, roof and boot lid: paint unless glass or a dark accent
+        top = ((lab & TOP) > 0) & (lum > 0.22) & ~wheel & ((lab & UPPER) > 0)
+        paint = np.maximum(paint, top.astype(np.float32))
+        if cfg.get("side_paint", not cfg.get("traffic")):   # vents and decals on the doors read as smudges
+            paint = np.maximum(paint, (((lab & SIDE) > 0) & ~wheel).astype(np.float32))
+        paint = sstep(0.4, 0.6, nblur(np.maximum(paint, window.astype(np.float32) * 0), 14)) * (1 - win_f)
+        glass = win_f
+        window = win_f > 0.5
     rim = (((lab & HUB) > 0) & (lum > 0.25)).astype(np.float32)
     red = (rgb[:, :, 0] > 0.07) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 2])   # dark red lenses too
     white = (mn > 0.72) & (dist > tol)
     lamp = ((((lab & REAR) > 0) & red) | (((lab & FRONT) > 0) & white)).astype(np.float32) * (paint < 0.05)
     lamp = np.maximum(lamp, (((lab & TAILBAND) > 0) & (paint < 0.05) & ~window).astype(np.float32))
+    if cfg.get("keep_livery"):   # every body panel is "paint" (glossy), its colours kept
+        paint = (valid & ~wheel).astype(np.float32) * (1 - glass) * (1 - lamp)
     paint, glass, rim, lamp = (pad(m.astype(np.float32), valid) for m in (paint, glass, rim, lamp))
     paint, glass, rim, lamp = smooth(paint), smooth(glass), smooth(rim), smooth(lamp)
     # painted texels keep only their light/shade (as grey) for the shader to tint
@@ -428,7 +506,8 @@ def make_textures(name, img, lab, fid, cfg):
     soft = np.where(pm > 0, soft, lum)
     soft = np.where(pm > 0, soft, blur(lum * pm, 12) / np.maximum(blur(pm, 12), 1e-3))   # flecks: nearby paint
     shade = np.clip(soft / max(ref_l, 0.05), 0.8, 1.08)[:, :, None] * 0.5
-    rgb = rgb * (1 - paint[:, :, None]) + shade * paint[:, :, None]
+    if not cfg.get("keep_livery"):
+        rgb = rgb * (1 - paint[:, :, None]) + shade * paint[:, :, None]
     rgb = pad(np.where(valid[:, :, None], rgb, 0).astype(np.float32), valid)
     print("mask cover: paint %.2f glass %.2f rim %.3f lamp %.3f" % (
         paint.mean(), glass.mean(), rim.mean(), lamp.mean()))
@@ -458,7 +537,48 @@ def paint_tex_material(base):
     return m
 
 
-def smooth_body(body, passes, normal_passes=10):
+def fair(me, iters):
+    """Taubin fairing (alternating shrink / inflate Laplacian steps): irons out the
+    dents and ripples of a generated surface without shrinking it, so the panels
+    reflect like pressed metal. Open edges stay where they are."""
+    if iters <= 0:
+        return
+    n = len(me.vertices)
+    co = np.empty(n * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(n, 3)
+    ed = np.empty(len(me.edges) * 2, dtype=np.int64)
+    me.edges.foreach_get("vertices", ed)
+    a, b = ed[0::2], ed[1::2]
+    deg = (np.bincount(a, minlength=n) + np.bincount(b, minlength=n)).astype(np.float64)
+    # boundary vertices: on an edge used by just one face
+    ef = np.zeros(len(me.edges), dtype=np.int64)
+    for p in me.polygons:
+        for k in p.edge_keys:
+            pass
+    keymap = {tuple(sorted(e.vertices)): e.index for e in me.edges}
+    for p in me.polygons:
+        for k in p.edge_keys:
+            ef[keymap[k]] += 1
+    fixed = np.zeros(n, dtype=bool)
+    fixed[a[ef == 1]] = True
+    fixed[b[ef == 1]] = True
+    move = (~fixed & (deg > 0))[:, None]
+
+    def lap(x):
+        acc = np.zeros_like(x)
+        np.add.at(acc, a, x[b])
+        np.add.at(acc, b, x[a])
+        return acc / np.maximum(deg, 1)[:, None] - x
+
+    for _ in range(iters):
+        co = co + 0.5 * lap(co) * move
+        co = co - 0.53 * lap(co) * move
+    me.vertices.foreach_set("co", co.ravel())
+    me.update()
+
+
+def smooth_body(body, passes, normal_passes=10, fair_iters=0):
     """The generated surfaces are lumpy (crumpled-foil reflections). Weld the seams,
     even the shape out with volume-preserving Laplacian passes, then give the body
     soft averaged shading normals so the paint reflects in clean, flowing bands."""
@@ -472,6 +592,7 @@ def smooth_body(body, passes, normal_passes=10):
     bm.free()
     me = body.data
     me.update()
+    fair(me, fair_iters)
     for p in me.polygons:
         p.use_smooth = True
     n = len(me.vertices)
@@ -541,6 +662,71 @@ def add_extras(body, cfg):
         pipe.rotation_euler = (0, 0, math.pi / 2)
         pipe.location = (x, y + 0.03, pz)
         pipe.parent = body
+
+
+def roof_bar(me):
+    """The light bar of a patrol car: the box of everything near the very top."""
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    top = co[:, 2].max()
+    bar = co[co[:, 2] > top - 0.09]
+    return bar.min(0), bar.max(0)
+
+
+def add_siren(body, bar):
+    """Flashing halves over the model's own light bar (SirenRed / SirenBlue: the
+    game pulses them), on a dark base that hides how the hull rebuilt it."""
+    mn, mx = bar
+    mats = bc.materials_for((0.6, 0.6, 0.6))
+    mb = bc.MeshBuilder()
+    cx, cy = (mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2
+    w, d = max(mx[0] - mn[0], 0.9) + 0.06, max(mx[1] - mn[1], 0.2) + 0.06
+    z0 = mn[2] - 0.03
+    mb.box((cx, cy, z0 + 0.025), (w, d, 0.05), "Trim")
+    mb.box((cx - w / 4, cy, z0 + 0.08), (w / 2 - 0.03, d - 0.04, 0.07), "SirenBlue")
+    mb.box((cx + w / 4, cy, z0 + 0.08), (w / 2 - 0.03, d - 0.04, 0.07), "SirenRed")
+    o = mb.build("LightBar", mats, smooth=False)
+    o.parent = body
+
+
+def crush(objs, wheels, crush_cfg, W):
+    """A crash-site wreck: one end pushed in and buckled (the hard-hit side
+    furthest), dented, and the wheel on that corner knocked in and leaning."""
+    import random
+    end, side, seed = crush_cfg
+    rng = random.Random(seed)
+    sgn = 1.0 if end == "front" else -1.0
+    parts = [o for o in objs if o.type == "MESH"]
+    tip = max((o.matrix_world @ v.co).y * sgn for o in parts for v in o.data.vertices)
+    zone, hw = 1.15, W / 2
+    noise = {}
+    for o in parts:
+        mw = o.matrix_world
+        inv = mw.inverted()
+        for v in o.data.vertices:
+            p = mw @ v.co
+            d = (p.y * sgn - (tip - zone)) / zone
+            if d <= 0:
+                continue
+            key = (round(p.x, 2), round(p.y, 2), round(p.z, 2))   # neighbours share their dent
+            if key not in noise:
+                noise[key] = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1))) * 0.014
+            bias = 1.0 + 0.55 * side * (p.x / hw)
+            p.y -= sgn * 0.55 * d ** 1.4 * max(bias, 0.3)
+            p.x *= 1.0 - 0.07 * d
+            if p.z > 0.6:
+                p.z += 0.06 * math.sin(d * math.pi * 2.2) * d   # buckled bonnet / boot lid
+            p += noise[key] * d
+            v.co = inv @ p
+        o.data.update()
+    want = ("Wheel_F" if end == "front" else "Wheel_R") + ("R" if side > 0 else "L")
+    for n, o in wheels.items():
+        if n.startswith(want):
+            o.rotation_euler.z += 0.38 * -side
+            o.rotation_euler.y += 0.22 * side
+            o.location.z -= 0.07
+            o.location.y -= sgn * 0.2
 
 
 def game_wheels(wheels, cfg):
@@ -663,27 +849,318 @@ def render_previews(name, L):
     bpy.ops.render.render(write_still=True)
 
 
+def gauss_kernel(sigma):
+    if sigma <= 0:
+        return np.array([1.0])
+    k = int(math.ceil(sigma * 3))
+    x = np.arange(-k, k + 1)
+    w = np.exp(-0.5 * (x / sigma) ** 2)
+    return w / w.sum()
+
+
+def remesh_hull(body, wheels, cfg):
+    """Rebuilds the body as a clean surface: the generated mesh is sampled on a
+    regular grid (rays out from the car's long axis, station by station), the
+    wheel wells bridged, the grid smoothed and made exactly symmetric, wheel
+    arches cut back in. Mirrors, wings and other parts that stand off the hull
+    are kept from the original. Returns the new object (no UVs yet)."""
+    from mathutils.bvhtree import BVHTree
+    me = body.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bvh = BVHTree.FromBMesh(bm)
+    n = len(me.vertices)
+    co = np.empty(n * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(n, 3)
+    y_min, y_max = co[:, 1].min(), co[:, 1].max()
+    Ny, Na = cfg.get("hull_res", (120, 112))
+    s = np.linspace(0, 1, Ny)
+    ys = y_min + 0.012 + (y_max - y_min - 0.024) * (1 - np.cos(np.pi * s)) / 2
+    zc = np.full(Ny, np.nan)
+    for i, y in enumerate(ys):
+        q = np.abs(co[:, 1] - y) < 0.04
+        if q.sum() > 3:
+            zc[i] = (co[q, 2].min() + co[q, 2].max()) / 2
+    good = ~np.isnan(zc)
+    zc = np.interp(np.arange(Ny), np.nonzero(good)[0], zc[good])
+    ang = np.linspace(0, 2 * math.pi, Na, endpoint=False)   # 0 = straight up, then toward +x
+    P = np.zeros((Ny, Na, 3))
+    ok = np.zeros((Ny, Na), dtype=bool)
+    for i in range(Ny):
+        o = Vector((0.0, ys[i], zc[i]))
+        for j, a in enumerate(ang):
+            hit = bvh.ray_cast(o, Vector((math.sin(a), 0.0, math.cos(a))), 4.0)
+            if hit[0] is None:
+                continue
+            p = hit[0]
+            well = any(abs(p.x) > 0.2 and p.x * w["sx"] > 0
+                       and math.hypot(p.y - w["c"].y, p.z - w["c"].z) < w["r"] * 1.2 + 0.05
+                       for w in wheels.values())
+            if not well:
+                P[i, j] = p[:]
+                ok[i, j] = True
+    for j in range(Na):   # bridge the wheel wells (and any misses) along the car
+        v = ok[:, j]
+        if v.sum() < 2:
+            continue
+        for c in range(3):
+            P[:, j, c] = np.interp(np.arange(Ny), np.nonzero(v)[0], P[v, j, c])
+    # exactly symmetric: average each ray with its mirror image
+    mj = (Na - np.arange(Na)) % Na
+    M = P[:, mj].copy()
+    M[:, :, 0] *= -1
+    P = (P + M) / 2
+    # smooth on the grid (around the section: wraps; along the car: clamps)
+    sa, sy = cfg.get("hull_smooth", (1.0, 1.0))
+    ka, ky = gauss_kernel(sa), gauss_kernel(sy)
+    ra, ry = len(ka) // 2, len(ky) // 2
+    Q = np.concatenate([P[:, -ra:], P, P[:, :ra]], axis=1) if ra else P
+    P = sum(ka[k] * Q[:, k:k + Na] for k in range(len(ka)))
+    Q = np.concatenate([np.repeat(P[:1], ry, 0), P, np.repeat(P[-1:], ry, 0)], axis=0) if ry else P
+    P = sum(ky[k] * Q[k:k + Ny] for k in range(len(ky)))
+    nb = bmesh.new()
+    V = [[nb.verts.new(P[i, j]) for j in range(Na)] for i in range(Ny)]
+    for i in range(Ny - 1):
+        for j in range(Na):
+            k = (j + 1) % Na
+            nb.faces.new((V[i][j], V[i][k], V[i + 1][k], V[i + 1][j]))
+    # nose and tail: rings shrinking to the centre, each point pushed out along
+    # the car onto the generated surface (a blunt nose is a face, not a point)
+    K = 7
+    for i, sgn in ((Ny - 1, 1), (0, -1)):
+        ring = V[i]
+        c = Vector(P[i].mean(0))
+        c.x = 0.0
+        for kk in range(1, K + 1):
+            f = 1.0 - kk / K
+            new = []
+            for j in range(Na):
+                q = c + (Vector(P[i, j]) - c) * f
+                hit = bvh.ray_cast(Vector((q.x, ys[i] - sgn * 0.25, q.z)), Vector((0, sgn, 0)), 0.6)
+                y = hit[0].y if hit[0] is not None and (hit[0].y - ys[i]) * sgn > -0.02 else ys[i] + sgn * 0.005
+                new.append(Vector((q.x, max(y, ys[i]) if sgn > 0 else min(y, ys[i]), q.z)))
+            # symmetric, gently smoothed
+            arr = np.array([v[:] for v in new])
+            m = arr[mj].copy()
+            m[:, 0] *= -1
+            arr = (arr + m) / 2
+            if kk < K:
+                nv = [nb.verts.new(a) for a in arr]
+                for j in range(Na):
+                    k2 = (j + 1) % Na
+                    q4 = (ring[j], ring[k2], nv[k2], nv[j]) if sgn > 0 else (ring[k2], ring[j], nv[j], nv[k2])
+                    nb.faces.new(q4)
+                ring = nv
+            else:
+                tip = nb.verts.new(Vector(arr.mean(0)))
+                for j in range(Na):
+                    k2 = (j + 1) % Na
+                    nb.faces.new((ring[j], ring[k2], tip) if sgn > 0 else (ring[k2], ring[j], tip))
+    bmesh.ops.recalc_face_normals(nb, faces=nb.faces)
+    hm = bpy.data.meshes.new("Hull")
+    nb.to_mesh(hm)
+    nb.free()
+    hull = bpy.data.objects.new("Hull", hm)
+    bpy.context.scene.collection.objects.link(hull)
+    # wheel arches: cut each side with a short cylinder
+    for w in wheels.values():
+        ra_ = w["r"] * 1.12 + 0.03
+        bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=ra_, depth=0.7,
+                                            location=(w["sx"] * (w["x_out"] + 0.05), w["c"].y, w["c"].z),
+                                            rotation=(0, math.pi / 2, 0))
+        cyl = bpy.context.active_object
+        mod = hull.modifiers.new("arch", "BOOLEAN")
+        mod.operation = "DIFFERENCE"
+        mod.solver = "EXACT"
+        mod.object = cyl
+        bpy.context.view_layer.objects.active = hull
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        bpy.data.objects.remove(cyl, do_unlink=True)
+    # parts standing off the new hull (mirrors, wings, spoilers): keep the original faces
+    hb = bmesh.new()
+    hb.from_mesh(hull.data)
+    hb.normal_update()
+    hbvh = BVHTree.FromBMesh(hb)
+    out = {}
+    for f in bm.faces:
+        c = f.calc_center_median()
+        loc, nrm, idx, dist = hbvh.find_nearest(c)
+        if loc is not None and dist > cfg.get("standoff", 0.03) and (c - loc).dot(nrm) > 0:
+            out[f] = dist
+    hb.free()
+    # only whole parts that clearly stand off (a mirror, a wing), not the slivers
+    # left along edges the smoothing rounded
+    keep, seen = [], set()
+    for f0 in out:
+        if f0 in seen:
+            continue
+        comp, stack = [], [f0]
+        seen.add(f0)
+        while stack:
+            f = stack.pop()
+            comp.append(f)
+            for e in f.edges:
+                for g in e.link_faces:
+                    if g in out and g not in seen:
+                        seen.add(g)
+                        stack.append(g)
+        far = max(out[f] for f in comp)
+        cc = sum((f.calc_center_median() for f in comp), Vector()) / len(comp)
+        # right-hand and centre parts only: they are mirrored to the left below,
+        # so both sides match (the generated models are lopsided)
+        near_wheel = any(math.hypot(cc.y - w["c"].y, cc.z - w["c"].z) < w["r"] * 1.8 for w in wheels.values())
+        high = cc.z > cfg.get("part_min_z", 0.6)   # mirrors, wings; low lips and flares stay in the hull
+        if len(comp) >= cfg.get("part_faces", 10) and far > cfg.get("part_far", 0.06) and cc.x > -0.12 \
+                and high and not near_wheel:
+            keep += [(f, cc.x > 0.12) for f in comp]
+    if keep:
+        eb = bmesh.new()
+        for side in (1, -1):
+            vm = {}
+            for f, mirror in keep:
+                if side < 0 and not mirror:
+                    continue
+                vs = []
+                for v in f.verts:
+                    if v not in vm:
+                        vm[v] = eb.verts.new((side * v.co.x, v.co.y, v.co.z))
+                    vs.append(vm[v])
+                try:
+                    eb.faces.new(vs if side > 0 else list(reversed(vs)))
+                except ValueError:
+                    pass
+        em = bpy.data.meshes.new("Extra")
+        eb.to_mesh(em)
+        eb.free()
+        ex = bpy.data.objects.new("Extra", em)
+        bpy.context.scene.collection.objects.link(ex)
+        bpy.ops.object.select_all(action="DESELECT")
+        ex.select_set(True)
+        hull.select_set(True)
+        bpy.context.view_layer.objects.active = hull
+        bpy.ops.object.join()
+    print("hull: %d x %d grid, %d stand-off faces kept" % (Ny, Na, len(keep)))
+    bm.free()
+    return hull
+
+
+def arch_liners(body, wheels):
+    """Dark wheel-well liners behind the cut arches."""
+    mats = bc.materials_for((0.6, 0.6, 0.6))
+    mb = bc.MeshBuilder()
+    surf = bc.Surface(body)
+    for w in wheels.values():
+        ra_ = w["r"] * 1.12 + 0.025
+        side = surf.x_extent(w["c"].y, w["c"].z + ra_ + 0.03, w["sx"])   # the body's flank above the arch
+        x0 = w["x_in"] - 0.02
+        x1 = min(w["x_out"] + 0.02, abs(side) - 0.02) if side is not None else w["x_out"]
+        segs = 28
+        ring = []
+        for k in range(segs + 1):   # upper arc, a little past horizontal
+            a = math.radians(-20 + 220 * k / segs)
+            ring.append((math.cos(a) * ra_, math.sin(a) * ra_))
+        for k in range(segs):
+            (y0, z0), (y1, z1) = ring[k], ring[k + 1]
+            q = [mb.v((w["sx"] * x0, w["c"].y + y0, w["c"].z + z0)), mb.v((w["sx"] * x1, w["c"].y + y0, w["c"].z + z0)),
+                 mb.v((w["sx"] * x1, w["c"].y + y1, w["c"].z + z1)), mb.v((w["sx"] * x0, w["c"].y + y1, w["c"].z + z1))]
+            mb.f(q if w["sx"] > 0 else list(reversed(q)), "Trim")
+    liner = mb.build("Liners", mats, smooth=True)
+    liner.parent = body
+
+
+def bake_from(src, dst, size=2048):
+    """Projects src's base-colour texture onto dst's own UVs (Cycles, selected to active)."""
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = dst
+    dst.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.004)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    img = bpy.data.images.new(dst.name + "_bake", size, size, alpha=False)
+    tm = bpy.data.materials.new("BakeTarget")
+    tm.use_nodes = True
+    tn = tm.node_tree.nodes.new("ShaderNodeTexImage")
+    tn.image = img
+    tm.node_tree.nodes.active = tn
+    dst.data.materials.clear()
+    dst.data.materials.append(tm)
+    sm = src.data.materials[0]
+    nt = sm.node_tree
+    tex = [nd for nd in nt.nodes if nd.type == "TEX_IMAGE" and nd.image][0]
+    em = nt.nodes.new("ShaderNodeEmission")
+    nt.links.new(tex.outputs["Color"], em.inputs["Color"])
+    out = [nd for nd in nt.nodes if nd.type == "OUTPUT_MATERIAL"][0]
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 1
+    src.select_set(True)
+    dst.select_set(True)
+    bpy.context.view_layer.objects.active = dst
+    bpy.ops.object.bake(type="EMIT", use_selected_to_active=True, cage_extrusion=0.04,
+                        max_ray_distance=0.3, margin=12)
+    return img
+
+
 def build(name, cfg):
     clear()
     body = import_car(cfg)
     me = body.data
     src_img = base_image(me.materials[0])
     wheels = find_wheels(me)
-    labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0), cfg.get("glass_zone"), cfg.get("tail_band"))
-    lab, fid = rasterise(me, labels)
-    base, mask = make_textures(name, src_img, lab, fid, cfg)
-    mat = paint_tex_material(base)
-    split_wheels(body, owner, wheels, mat)
-    for o in [o for o in bpy.context.scene.objects if o.name.startswith("Wheel_")]:
-        bpy.data.objects.remove(o, do_unlink=True)   # the model's own (flat) wheels
-    smooth_body(body, cfg.get("smooth", 3), cfg.get("normal_smooth", 6))
+    bar = roof_bar(me) if cfg.get("siren") else None
+    if cfg.get("remesh", True):
+        # a clean, symmetric body rebuilt over the generated one, its texture projected on
+        _, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0))
+        split_wheels(body, owner, wheels, me.materials[0])
+        for o in [o for o in bpy.context.scene.objects if o.name.startswith("Wheel_")]:
+            bpy.data.objects.remove(o, do_unlink=True)
+        hull = remesh_hull(body, wheels, cfg)
+        src_img = bake_from(body, hull)
+        from mathutils.bvhtree import BVHTree
+        obm = bmesh.new()
+        obm.from_mesh(body.data)
+        obvh = BVHTree.FromBMesh(obm)
+        fill = [obvh.find_nearest(hull.matrix_world @ p.center)[3] > cfg.get("fill_dist", 0.025)
+                for p in hull.data.polygons]
+        obm.free()
+        print("faces off the original surface: %d of %d" % (sum(fill), len(fill)))
+        bpy.data.objects.remove(body, do_unlink=True)
+        body = hull
+        body.name = "Body"
+        me = body.data
+        labels, _ = face_labels(me, {}, 0.0, cfg.get("glass_zone"), cfg.get("tail_band"), fill, cfg.get("glass_from"))
+        lab, fid = rasterise(me, labels)
+        base, mask = make_textures(name, src_img, lab, fid, dict(cfg, clean_edges=True))
+        mat = paint_tex_material(base)
+        me.materials.clear()
+        me.materials.append(mat)
+        smooth_body(body, 0, cfg.get("normal_smooth", 1), 0)
+        arch_liners(body, wheels)
+    else:
+        labels, owner = face_labels(me, wheels, cfg.get("wheel_slack", 0.0), cfg.get("glass_zone"), cfg.get("tail_band"))
+        lab, fid = rasterise(me, labels)
+        base, mask = make_textures(name, src_img, lab, fid, cfg)
+        mat = paint_tex_material(base)
+        split_wheels(body, owner, wheels, mat)
+        for o in [o for o in bpy.context.scene.objects if o.name.startswith("Wheel_")]:
+            bpy.data.objects.remove(o, do_unlink=True)   # the model's own (flat) wheels
+        smooth_body(body, cfg.get("smooth", 0), cfg.get("normal_smooth", 4), cfg.get("fair", 40))
     wobjs = game_wheels(wheels, cfg)
     add_extras(body, cfg)
+    if bar is not None:
+        add_siren(body, bar)
     root = bpy.data.objects.new(name, None)
     bpy.context.scene.collection.objects.link(root)
     body.parent = root
     for o in wobjs.values():
         o.parent = root
+    if cfg.get("crush"):
+        bpy.context.view_layer.update()
+        crush([body] + list(body.children), wobjs, cfg["crush"], cfg["W"])
     # contact shadows (gaps, arches, sills, under the body) as a colour attribute:
     # the paint shader darkens the albedo and the reflections with it
     bc.bake_ao(dict(L=cfg["L"]))

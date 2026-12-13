@@ -35,6 +35,8 @@ uniform float rim_metallic = 0.9;
 uniform float rim_roughness = 0.3;
 uniform float tail_glow = 0.6;
 uniform float head_glow = 1.0;
+// the patrol car: its painted panels keep the model's own livery (gloss only)
+uniform bool keep_texture = false;
 
 global uniform vec4 car_sky_top;
 global uniform vec4 car_sky_horizon;
@@ -67,7 +69,7 @@ void fragment() {
 	if (textured) {
 		vec3 tx = texture(base_tex, UV).rgb;
 		vec4 m = texture(mask_tex, UV);
-		vec3 painted = base * mix(1.0, tx.g * 2.0, 0.35);
+		vec3 painted = keep_texture ? tx : base * mix(1.0, tx.g * 2.0, 0.35);
 		float lum_t = dot(tx, vec3(0.3, 0.59, 0.11));
 		vec3 alb = mix(tx, painted, m.r);
 		alb = mix(alb, vec3(0.02, 0.025, 0.03), m.g);
