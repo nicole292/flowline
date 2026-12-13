@@ -48,6 +48,10 @@ def spec(**kw):
         chrome_belt=False, plate=True,
         flare=0.028, spoiler=None, splitter=False, fins=False, vents=False,
         side_intake=False, two_tone=False, kit=False, twin_spokes=False,
+        # styling: fender peaks over the wheels (m), lower-body tuck-under (0..1),
+        # crispness of the nose/tail edge, closed EV nose, front plate
+        fender=0.0, tuck=0.0, end_crease=0.55, grille=True, front_plate=True,
+        head_sweep=0.03, front_bar=False, big_diffuser=False, projectors=3, head_h=0.105,
     )
     base.update(kw)
     clr = base["clr"]
@@ -113,21 +117,23 @@ CARS = {
         paint=(0.95, 0.38, 0.05), spokes=6, twin_spokes=True, roof_w=0.62, tail="bar",
         exhaust=-2, flare=0.07, spoiler="wing", side_intake=True, splitter=True, fins=True,
         two_tone=True),
-    "ronin": spec(doors=2, trunk=True, kit=True,   # tuner coupe: wide arches, big wing
-        L=4.44, W=1.95, wb=2.62, wr=0.35, tw=0.30, rim=0.76, roof=1.27, clr=0.10,
-        cab_rear=0.19, rw_top=0.36, ws_top=0.55, cab_front=0.66,
-        belt=[(0, .84), (.07, .90), (.35, .86), (.66, .80), (.9, .72), (1, .60)],
-        tail="pair", paint=(0.92, 0.92, 0.9), spokes=6, twin_spokes=True, exhaust=-2,
-        flare=0.075, spoiler="wing", splitter=True, fins=True, vents=True, two_tone=True),
-    "zenith": spec(doors=2, kit=True,   # electric hyper-GT: long, low, smooth
-        L=4.92, W=2.06, wb=2.94, wb_shift=-0.04, wr=0.37, tw=0.31, rim=0.78, roof=1.12,
-        clr=0.09, crown=0.03,
-        cab_rear=0.30, rw_top=0.44, ws_top=0.55, cab_front=0.69,
-        halfw=[(0, .90), (.05, .98), (.2, 1.0), (.5, .96), (.7, 1.0), (.86, .99), (.95, .92), (1, .74)],
-        belt=[(0, .80), (.06, .84), (.3, .79), (.6, .72), (.79, .78), (.92, .64), (1, .48)],
-        zb=[(0, .32), (.04, .17), (.12, .10), (.9, .10), (.97, .13), (1, .22)],
-        paint=(0.55, 0.12, 0.85), spokes=10, roof_w=0.62, tail="bar", exhaust=0,
-        flare=0.06, spoiler="duck", side_intake=True, splitter=True, fins=True, two_tone=True),
+    "ronin": spec(doors=2, trunk=True, kit=True,   # Japanese supercoupe: flat high belt, quad round lamps, wing
+        L=4.50, W=1.95, wb=2.70, wr=0.355, tw=0.30, rim=0.76, roof=1.31, clr=0.11, crown=0.04,
+        cab_rear=0.17, rw_top=0.37, ws_top=0.565, cab_front=0.685, roof_w=0.72,
+        belt=[(0, .88), (.07, .93), (.35, .91), (.66, .85), (.9, .76), (1, .62)],
+        tail="rings", paint=(0.92, 0.92, 0.9), spokes=6, twin_spokes=True, exhaust=4,
+        flare=0.07, fender=0.035, tuck=0.6, end_crease=0.85, head="big", head_sweep=0.09,
+        spoiler="wing", splitter=True, fins=True, vents="louver", projectors=2),
+    "zenith": spec(doors=2, kit=True,   # electric hypercar: low wedge, fender peaks, canopy cabin
+        L=4.75, W=2.04, wb=2.76, wb_shift=-0.04, wr=0.36, tw=0.31, rim=0.78, roof=1.10,
+        clr=0.09, crown=0.0,
+        cab_rear=0.30, rw_top=0.42, ws_top=0.55, cab_front=0.715, roof_w=0.58,
+        halfw=[(0, .90), (.05, .98), (.2, 1.0), (.5, .95), (.7, 1.0), (.86, .97), (.95, .88), (1, .70)],
+        belt=[(0, .84), (.06, .86), (.3, .80), (.6, .73), (.79, .75), (.92, .59), (1, .43)],
+        zb=[(0, .30), (.04, .17), (.12, .09), (.9, .09), (.97, .13), (1, .20)],
+        paint=(0.55, 0.12, 0.85), spokes=10, tail="bar", exhaust=0,
+        flare=0.05, fender=0.085, tuck=0.8, end_crease=0.9, grille=False, front_plate=False,
+        head="big", head_sweep=0.06, front_bar=True, projectors=0, head_h=0.065, vents="duct", big_diffuser=True, spoiler="duck", side_intake=True, splitter=True, fins=True, two_tone=True),
     # ---- traffic ----------------------------------------------------------
     "t_sedan": spec(doors=4, trunk=True, 
         L=4.65, W=1.80, wb=2.75, wr=0.33, roof=1.47, clr=0.16,
@@ -404,12 +410,22 @@ def section(sp, t):
     span = max(sp["roof"] - hood, 0.05)
     c = clamp01((r - hood) / span) ** 0.6
     rw = sp["roof_w"]
+    # fender peaks: the hood edges rise over each axle, the centre stays low
+    fp = 0.0
+    if sp["fender"]:
+        for wy in (sp["wb"] / 2 + sp["wb_shift"], -sp["wb"] / 2 + sp["wb_shift"]):
+            wt = 0.5 + wy / L
+            fp = max(fp, math.exp(-((t - wt) / 0.10) ** 2))
+        fp *= sp["fender"] * (1.0 - c)
+    tk = sp["tuck"]
     pts = [
-        (0.0, b), (0.80 * h, b), (0.975 * h, b + 0.06), (1.0 * h, b + 0.42 * (e - b)),
-        (1.0 * h, b + 0.78 * (e - b)), (0.965 * h, e),
+        (0.0, b), ((0.80 - 0.10 * tk) * h, b), ((0.975 - 0.07 * tk) * h, b + 0.06 + 0.03 * tk),
+        ((1.0 - 0.025 * tk) * h, b + 0.42 * (e - b)),
+        (1.0 * h, b + (0.78 - 0.06 * tk) * (e - b)), (0.965 * h, e + 0.45 * fp),
     ]
     hood_x = [0.90, 0.72, 0.52, 0.28, 0.0]
-    hood_z = [e + 0.012, e + 0.6 * sp["crown"], e + 0.85 * sp["crown"], e + 0.95 * sp["crown"], hood]
+    hood_z = [e + 0.012 + 0.9 * fp, e + 0.6 * sp["crown"] + 0.95 * fp, e + 0.85 * sp["crown"] + 0.4 * fp,
+              e + 0.95 * sp["crown"] + 0.05 * fp, hood]
     tum = 1.0 - 0.03 * sp["tumble"]
     cab_x = [0.925, lerp(0.925, rw + 0.10, 0.45) * tum + 0.06 * (1 - tum), rw + 0.10, rw, 0.0]
     cab_z = [e + 0.015, e + 0.52 * (r - e), r - 0.055, r - 0.012, r]
@@ -453,6 +469,8 @@ def face_material(sp, t0, t1, k):
         return "Chrome" if sp["chrome_belt"] else "Trim"
     pillar = "Gloss" if sp["two_tone"] else "Paint"
     if k in (6, 7) and not sp["box"] and (cr <= tm <= rw or ws <= tm <= cf):
+        if sp["fender"] and tm >= ws:
+            return "Paint"   # raised front fender, not a pillar
         if not (cr + 0.015 < tm < cf - 0.02) or tm <= rw:
             return pillar  # C/D pillars beside the rear glass: body colour, like real cars
     if k in (6, 7):  # side glass band
@@ -467,7 +485,7 @@ def face_material(sp, t0, t1, k):
     if k == 9:  # windshield / rear window centre
         if ws <= tm <= cf or cr <= tm <= rw:
             return "Glass"
-    if k == 8 and ws <= tm <= cf:  # A-pillars: gloss black on sporty cars
+    if k == 8 and ws <= tm <= cf and not (sp["fender"] and tm > cf - 0.03):  # A-pillars: gloss black on sporty cars
         return "Gloss" if sp["kit"] or sp["two_tone"] else "Paint"
     if k == 8 and cr <= tm <= rw:
         return pillar
@@ -503,7 +521,7 @@ def build_body(sp, mats):
                 mb.creases.append((rings[i][j], rings[i + 1][j], c))
     for ring in (rings[0], rings[-1]):
         for j in range(npts):
-            mb.creases.append((ring[j], ring[(j + 1) % npts], 0.55))
+            mb.creases.append((ring[j], ring[(j + 1) % npts], sp["end_crease"]))
     # end caps: two inset rings then an n-gon, so subdivision keeps a firm edge
     for ring, sign in ((rings[0], -1), (rings[-1], 1)):
         cen = sum((mb.verts[v] for v in ring), Vector()) / len(ring)
@@ -621,7 +639,8 @@ def cut_panel_gaps(body, sp, mats):
             continue
         belt = pchip(sp["belt"], t)
         h = pchip(sp["halfw"], t) * W / 2
-        mb.box((0, y_of(t), belt + 0.08), (2 * h * 0.86, gap, 0.16), "Trim")
+        wide = 0.86 if not sp["fender"] else 0.62   # stay between raised fenders
+        mb.box((0, y_of(t), belt + 0.08), (2 * h * wide, gap, 0.16), "Trim")
     if not mb.faces:
         return
     cutter = mb.build("GapCutter", mats, smooth=False)
@@ -694,7 +713,16 @@ def build_kit(sp, surf, mb, hr, hf, zb_r, zb_f):
         y = surf.y_extent(0.0, zb_f + 0.05, True)
         if y is not None:
             mb.box((0, y - 0.02, zb_f + 0.012), (2 * 0.84 * hf, 0.16, 0.022), "Gloss")
-    if sp["fins"]:
+    if sp["big_diffuser"]:   # tall black diffuser across the whole tail, with deep fins
+        zt = pchip(sp["zb"], 0.0) + 0.09
+        xs = [lerp(-0.84 * hr, 0.84 * hr, i / 28) for i in range(29)]
+        ribbon(mb, surf, xs, zt, 0.17, False, "Gloss", out=0.012)
+        for i in range(9):
+            x = lerp(-0.7, 0.7, i / 8) * hr
+            y = surf.y_extent(x, zt, False)
+            if y is not None:
+                mb.box((x, y - 0.03, zt - 0.03), (0.014, 0.10, 0.14), "Trim")
+    elif sp["fins"]:
         for i in range(7):
             x = lerp(-0.5, 0.5, i / 6) * hr
             y = surf.y_extent(x, zb_r + 0.06, False)
@@ -724,7 +752,24 @@ def build_kit(sp, surf, mb, hr, hf, zb_r, zb_f):
                rot=Matrix.Rotation(math.radians(-9), 3, "X"))
         for sx in (-0.5, 0.5):
             mb.box((sx * span, y, deck + 0.26), (0.02, 0.40, 0.14), "Gloss")
-    if sp["vents"]:  # twin bonnet vents
+    if sp["vents"] == "duct":  # hypercar hood duct: one wide black vent between the fenders
+        t = 0.87
+        z = roof_z(sp, t)
+        mb.box((0, y_of(t), z + 0.004), (0.62 * hf, 0.30, 0.014), "Gloss",
+               rot=Matrix.Rotation(math.radians(-8), 3, "X"))
+        for k in range(4):
+            mb.box((0, y_of(t) - 0.10 + k * 0.066, z + 0.013), (0.58 * hf, 0.016, 0.01), "Trim",
+                   rot=Matrix.Rotation(math.radians(-8), 3, "X"))
+    elif sp["vents"] == "louver":  # recessed louvred bonnet vents
+        t = 0.80
+        z = roof_z(sp, t)
+        for sx in (-1, 1):
+            cx = sx * 0.30 * hf
+            mb.box((cx, y_of(t), z + 0.002), (0.24, 0.34, 0.012), "Gloss")
+            for k in range(5):
+                mb.box((cx, y_of(t) - 0.13 + k * 0.065, z + 0.012), (0.22, 0.022, 0.012), "Paint",
+                       rot=Matrix.Rotation(math.radians(-25), 3, "X"))
+    elif sp["vents"]:  # twin bonnet vents
         for sx in (-1, 1):
             t = 0.80
             z = roof_z(sp, t)
@@ -737,6 +782,28 @@ def build_kit(sp, surf, mb, hr, hf, zb_r, zb_f):
             if x is not None:
                 mb.box((x - sx * 0.01, y_of(t), zm), (0.035, 0.46, 0.17), "Gloss",
                        rot=Matrix.Rotation(math.radians(-12 * sx), 3, "Z"))
+
+
+def disc(mb, x, y, z, r, depth, mat, front, segs=20):
+    """Short round cylinder on the y axis, from y out to y +/- depth (a lamp lens)."""
+    sg = 1 if front else -1
+    o = len(mb.verts)
+    for d in (0.0, depth):
+        mb.v((x, y + sg * d, z))
+        for i in range(segs):
+            a = 2 * math.pi * i / segs
+            mb.v((x + r * math.cos(a), y + sg * d, z + r * math.sin(a)))
+    n = segs + 1
+    for i in range(segs):
+        j = (i + 1) % segs
+        side = [o + 1 + i, o + 1 + j, o + n + 1 + j, o + n + 1 + i]
+        cap = [o + n, o + n + 1 + i, o + n + 1 + j]
+        if front:
+            side.reverse()
+        else:
+            cap.reverse()
+        mb.f(side, mat)
+        mb.f(cap, mat)
 
 
 def build_details(sp, body, mats):
@@ -767,6 +834,23 @@ def build_details(sp, body, mats):
             xs = sorted(s * lerp(0.52 * hr, 0.84 * hr, i / 6) for i in range(7))
             ribbon(mb, surf, xs, tz + 0.02, 0.022, False, "Taillight", out=0.016)
             ribbon(mb, surf, xs, tz - 0.028, 0.022, False, "Taillight", out=0.016)
+    elif sp["tail"] == "rings":  # two round lamps each side, tuner style
+        for s in (-1, 1):
+            for fx in (0.50, 0.78):
+                x = s * fx * hr
+                y = surf.y_extent(x, tz, False)
+                if y is None:
+                    continue
+                for r0, r1, d, mat in ((0.0, 0.085, 0.014, "TailLens"), (0.05, 0.072, 0.02, "Taillight"),
+                                      (0.0, 0.022, 0.018, "Taillight")):
+                    prof = [(r0, 0.0), (r1, 0.0), (r1, d), (r0, d)] if r0 else [(0.0001, 0.0), (r1, 0.0), (r1, d), (0.0001, d)]
+                    sub = MeshBuilder()
+                    sub.revolve(prof, 24, mat, cap_end=False)
+                    o = len(mb.verts)
+                    for v in sub.verts:  # revolve is around x: turn it to face -y
+                        mb.verts.append(Vector((x + v.y, y + 0.01 - v.x, tz + v.z)))
+                    for f, m in sub.faces:
+                        mb.f([i + o for i in f], m)
     else:  # tall pillar lights (vans, trucks)
         for s in (-1, 1):
             xs = sorted(s * lerp(0.80 * hr, 0.92 * hr, i / 3) for i in range(4))
@@ -796,9 +880,31 @@ def build_details(sp, body, mats):
 
     # --- headlights: chrome reflector housing, DRL strip and projector ---
     hz = belt_f - 0.09
-    for s in (-1, 1):
+    if sp["head"] == "big":
+        hz = belt_f - 0.085
+        lift = lambda x: sp["head_sweep"] * max(0.0, (abs(x) / hf - 0.36) / 0.58)
+        for s in (-1, 1):
+            xs = sorted(s * lerp(0.36 * hf, 0.94 * hf, i / 14) for i in range(15))
+            hh = sp["head_h"]
+            brow = hz + hh / 2 - 0.012
+            ribbon(mb, surf, xs, hz, hh, True, "Gloss", out=0.008, curve=lift)   # dark lens
+            ribbon(mb, surf, xs, brow, 0.016, True, "Headlight", out=0.014, curve=lift)   # LED brow
+            xi = sorted(s * lerp(0.36 * hf, 0.41 * hf, i / 2) for i in range(3))
+            ribbon(mb, surf, xi, hz - 0.004, hh - 0.015, True, "Headlight", out=0.014, curve=lift)   # inner DRL hook
+            n_p = sp["projectors"]
+            for k in range(n_p):   # round projector lenses in chrome bezels
+                px = s * lerp(0.58, 0.84, k / max(n_p - 1, 1)) * hf
+                pz = hz - 0.014 + lift(px)
+                py = surf.y_extent(px, pz, True)
+                if py is not None:
+                    disc(mb, px, py - 0.01, pz, 0.034, 0.022, "Chrome", True)
+                    disc(mb, px, py - 0.01, pz, 0.024, 0.026, "Headlight", True)
+        if sp["front_bar"]:   # full-width light bar joining the two lamps
+            xs = [lerp(-0.40 * hf, 0.40 * hf, i / 16) for i in range(17)]
+            ribbon(mb, surf, xs, hz + 0.040, 0.014, True, "Headlight", out=0.014, curve=lift)
+    for s in ((-1, 1) if sp["head"] != "big" else ()):
         xs = sorted(s * lerp(0.42 * hf, 0.90 * hf, i / 10) for i in range(11))
-        lift = (lambda x, s=s: 0.03 * ((abs(x) / hf - 0.42) / 0.48))
+        lift = (lambda x, s=s: sp["head_sweep"] * ((abs(x) / hf - 0.42) / 0.48))
         tall = 0.075 if sp["head"] == "slim" else 0.12
         housing = "Gloss" if sp["kit"] else "Chrome"
         ribbon(mb, surf, xs, hz, tall, True, housing, out=0.008, curve=lift)
@@ -811,17 +917,24 @@ def build_details(sp, body, mats):
             py = surf.y_extent(px, hz, True)
             if py is not None:
                 mb.box((px, py + 0.006, hz - 0.008), (0.055, 0.02, 0.04), "Headlight")
-    # grille + lower intake
-    xs = [lerp(-0.48 * hf, 0.48 * hf, i / 16) for i in range(17)]
-    ribbon(mb, surf, xs, (zb_f + belt_f) / 2 - 0.01, 0.17, True, "Trim", out=0.006)
+    # grille + lower intake (an EV has a closed nose: no grille)
+    if sp["grille"]:
+        xs = [lerp(-0.48 * hf, 0.48 * hf, i / 16) for i in range(17)]
+        ribbon(mb, surf, xs, (zb_f + belt_f) / 2 - 0.01, 0.17, True, "Trim", out=0.006)
     xs = [lerp(-0.76 * hf, 0.76 * hf, i / 22) for i in range(23)]
-    ribbon(mb, surf, xs, zb_f + 0.08, 0.09, True, "Trim", out=0.006)
+    big = sp["head"] == "big"
+    ribbon(mb, surf, xs, zb_f + (0.095 if big else 0.08), 0.13 if big else 0.09, True, "Trim", out=0.006)
+    if big:   # gloss slats across the lower intake
+        for k in (-1, 1):
+            ribbon(mb, surf, xs, zb_f + 0.095 + k * 0.03, 0.010, True, "Gloss", out=0.012)
 
     # --- badges: a small chrome emblem with a red centre, front and back ---
     if not sp["box"]:
         gm = (zb_f + belt_f) / 2 - 0.01
         badges = [(True, gm + 0.11)]
         z_lo, z_hi = zb_r + 0.34, belt_r - 0.13   # between the plate and the tail lights
+        if sp["big_diffuser"]:
+            z_lo = pchip(sp["zb"], 0.0) + 0.34
         if z_hi - z_lo > 0.06:
             badges.append((False, (z_lo + z_hi) / 2))
         for front, z in badges:
@@ -850,7 +963,10 @@ def build_details(sp, body, mats):
     # --- number plates: white plate, dark frame and characters ---
     if sp["plate"]:
         rng = random.Random(len(sp["belt"]) * 31 + int(L * 100))
-        for front, z in ((False, zb_r + 0.27), (True, zb_f + 0.16)):
+        z_rear = pchip(sp["zb"], 0.0) + 0.25 if sp["big_diffuser"] else zb_r + 0.27
+        for front, z in ((False, z_rear), (True, zb_f + 0.16)):
+            if front and not sp["front_plate"]:
+                continue
             y = surf.y_extent(0.0, z, front)
             if y is None:
                 continue
@@ -1095,9 +1211,14 @@ def render_previews(name, sp):
     scene.camera = cam
     d = sp["L"] * (2.3 if sp["L"] < 3 else 1.45)  # bikes are short: stand further back
     shots = {"front": (math.radians(35), 1), "rear": (math.radians(200), 1), "chase": (math.radians(180), 0)}
+    if "--side" in sys.argv:
+        shots["side"] = (math.radians(90), 1)
+        shots["high"] = (math.radians(30), 2)
     for shot, (ang, _) in shots.items():
         if shot == "chase":
             cam.location = (0, -sp["L"] * 1.6, sp["roof"] + 1.0)
+        elif shot == "high":
+            cam.location = (d * 1.2 * math.sin(ang), d * 1.2 * math.cos(ang), 2.9)
         else:
             cam.location = (d * math.sin(ang), d * math.cos(ang), 1.6)
         target = Vector((0, 0, sp["roof"] * 0.45))
