@@ -6,7 +6,12 @@ extends Node3D
 ## Motorcycles (two wheels, Wheel_F / Wheel_R) lean into turns instead of rolling.
 
 static var _shared := {}
+static var _wet_on := false   ## night drive: tail lamps reflect in the wet road (_add_wet_glow)
 static var _scenes := {}
+## The camera's z, set by game.gd every frame: traffic beyond the wheels'
+## draw distance (_optimise_parts) skips turning wheels nobody can see.
+static var view_z := 0.0
+static var view_z_set := false
 
 var length := 4.5
 var width := 1.9
@@ -24,11 +29,24 @@ var _riders: Array[Node3D] = []
 var _model: Node3D
 var _body: Node3D
 var _body_base := Transform3D.IDENTITY
+## Render layer of traffic (layer 3, bit value 4). Full headlight beams skip it: lit at
+## full strength a white car ahead blazed like a lamp (playtest); a softer
+## beam (TRAFFIC_BEAM) lights the cars on their own.
+const TRAFFIC_LAYER := 4   ## layer 3 (layer 2 is the cockpit cabin)
+const BEAM_MASK := 0xFFFFF & ~TRAFFIC_LAYER
+## Everything that sways with the body (glass, interior, mirrors), each with
+## its rest transform: [[node, Transform3D], ...]. The wheels stay put.
+var _sway: Array = []
 var _wheels: Array[Dictionary] = []   # {node, base, steer, sign}
 var _paint: ShaderMaterial
 static var _roof_cache := {}   # model id -> black-roof line height
 const PAINT_SHADER := preload("res://shaders/car_paint.gdshader")
 const FLAME_SHADER := preload("res://shaders/exhaust_flame.gdshader")
+## models with classic round lamps: no LED running-light outline
+const NO_DRL := []
+# Cars whose paint ignores the generated texture's smudgy shading and its derived
+# detail normal map: flat, clean paint with only the real panel gaps kept.
+const CLEAN_PAINT := ["vanta"]
 var _flames: Array[ShaderMaterial] = []
 var _flame_k := 0.0
 var _flame_nodes: Array[MeshInstance3D] = []
@@ -37,7 +55,7 @@ var _rim: StandardMaterial3D
 var _model_id := ""
 var _textured := false   # a converted, textured model (tools/blender/import_mint.py)
 var _lights: Array[SpotLight3D] = []
-## Player car: its headlights and brake glow always exist and are only
+## Player car: its headlights always exist and are only
 ## dimmed to zero when off. On OpenGL (Android) a light that appears for the
 ## first time makes every surface it touches build a new shader version - a
 ## 70-140 ms freeze when the first tunnel switched the headlights on. With
@@ -49,11 +67,9 @@ var _head_target := 0.0
 var _fill: OmniLight3D
 var _plates: Array[Label3D] = []
 var _tail_slots: Array = []           # [MeshInstance3D, surface]
+var _brake3_slots: Array = []         # third brake light: [MeshInstance3D, surface], lit only when braking
 var _blinkers: Array[MeshInstance3D] = []
 var _siren: OmniLight3D               # police light bar glow, only on the patrol car
-## Player's car: braking also throws a red glow on the road behind it.
-var brake_glow := false
-var _brake_light: OmniLight3D
 var _braking := false
 var _spin := 0.0
 var _blink_clock := 0.0
@@ -73,15 +89,38 @@ static func shared_material(key: String) -> Material:
 		g.set_shader_parameter("reflect_mul", 1.2)
 		_shared[key] = g
 		return g
+	if key == "GlassTint":
+		# The player cars' see-through windows (their own part): tinted, the sky
+		# mirrored in them, the cabin faintly behind.
+		var t := ShaderMaterial.new()
+		t.shader = preload("res://shaders/car_glass.gdshader")
+		_shared[key] = t
+		return t
 	var m := StandardMaterial3D.new()
 	match key:
+		"Interior":   # the cabin behind the tinted glass: dark, matte
+			m.albedo_color = Color(0.045, 0.045, 0.05)
+			m.roughness = 0.85
 		"Trim":
 			m.albedo_color = Color(0.025, 0.025, 0.028)
 			m.roughness = 0.55
-		"Chrome":
-			m.albedo_color = Color(0.9, 0.9, 0.92)
+		"Grille":   # honeycomb mesh in grilles and vents (tools/textures/make_grille.py)
+			m.albedo_texture = load("res://assets/vehicles/grille_hex.png")
+			m.normal_enabled = true
+			m.normal_texture = load("res://assets/vehicles/grille_hex_n.png")
+			m.normal_scale = 1.2
+			m.roughness = 0.45
+			m.uv1_triplanar = true   # in the car's own space: hexes about 2 cm across
+			m.uv1_scale = Vector3(23.0, 23.0, 23.0)
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		"Reflector":   # the bowl behind a headlamp's clear lens: brushed, not a mirror
+			m.albedo_color = Color(0.42, 0.43, 0.45)
 			m.metallic = 1.0
-			m.roughness = 0.12
+			m.roughness = 0.32
+		"Chrome":
+			m.albedo_color = Color(0.78, 0.78, 0.8)
+			m.metallic = 1.0
+			m.roughness = 0.24
 		"Tire":
 			m.albedo_color = Color(0.03, 0.03, 0.032)
 			m.roughness = 0.9
@@ -111,7 +150,7 @@ static func shared_material(key: String) -> Material:
 		"Gloss":
 			m.albedo_color = Color(0.012, 0.012, 0.014)
 			m.metallic = 0.3
-			m.roughness = 0.08
+			m.roughness = 0.22
 			m.clearcoat_enabled = true
 			m.clearcoat = 1.0
 		"Caliper":
@@ -124,7 +163,17 @@ static func shared_material(key: String) -> Material:
 			m.albedo_color = Color(0.32, 0.02, 0.02)
 			m.emission_enabled = true
 			m.emission = Color(1.0, 0.05, 0.03)
-			m.emission_energy_multiplier = 1.0
+			m.emission_energy_multiplier = 2.6
+			m.roughness = 0.15
+		"Brake3Off":   # unlit third brake light: dark red lens
+			m.albedo_color = Color(0.16, 0.01, 0.01)
+			m.roughness = 0.08
+			m.metallic_specular = 0.8
+		"Brake3On":   # lit third brake light: small, so less energy keeps it red, not blown white
+			m.albedo_color = Color(0.9, 0.03, 0.02)
+			m.emission_enabled = true
+			m.emission = Color(1.0, 0.02, 0.01)
+			m.emission_energy_multiplier = 3.5
 			m.roughness = 0.15
 		"TailOn":
 			m.albedo_color = Color(0.9, 0.04, 0.02)
@@ -186,10 +235,12 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		_model.queue_free()
 		_wheels.clear()
 		_tail_slots.clear()
+		_brake3_slots.clear()
 		for b in _blinkers:
 			b.queue_free()
 		_blinkers.clear()
 		_plates.clear()
+	_tail_mat_on = false
 	_model = load_scene(id).instantiate()
 	add_child(_model)
 	_model_id = id
@@ -199,10 +250,13 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 	_paint.set_shader_parameter("roof_y", 99.0)
 	set_paint(paint)
 	_rim = (shared_material("Rim") as StandardMaterial3D).duplicate()
-	_apply_materials(_model)
 	_body = _model.find_child("Body", true, false)
-	_body_base = _body.transform
+	# Measured before merging: the mirrors must not widen the collision box.
 	var aabb := _mesh_aabb(_body)
+	if with_blinkers and not _no_merge:   # traffic (not the player's car): fewer draws, same picture
+		_merge_traffic_parts()
+	_apply_materials(_model)
+	_body_base = _body.transform
 	length = aabb.size.z
 	width = aabb.size.x
 	height = aabb.end.y
@@ -227,6 +281,8 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		_wheels.append({"node": w, "base": w.transform, "steer": wname.begins_with("Wheel_F"),
 				"sign": 1.0 if w.position.x < 0.0 else -1.0})
 	_add_shadow()
+	_add_wet_glow()
+	_add_flares()
 	_optimise_parts()
 	_add_flames()
 	if with_blinkers:
@@ -238,6 +294,243 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		_dress_police(aabb)
 	elif id == "t_bus":   # the bus keeps its own blue-and-white livery
 		_paint.set_shader_parameter("keep_texture", true)
+	if _paint and id in NO_DRL:   # classic cars: plain round lamps, no LED running-light outline
+		_paint.set_shader_parameter("drl_strength", 0.0)
+	if with_blinkers:   # traffic: on its own layer (see TRAFFIC_LAYER)
+		for vi in find_children("*", "VisualInstance3D", true, false):
+			(vi as VisualInstance3D).layers = TRAFFIC_LAYER
+	# Glass, interior, mirrors, lamp glows: all of it sways with the body.
+	_sway.clear()
+	for c in _body.get_parent().get_children():
+		if c != _body and c is Node3D and not String(c.name).begins_with("Wheel") \
+				and not (c as Node).is_queued_for_deletion():
+			_sway.append([c, (c as Node3D).transform])
+
+
+## Phone CPU: every surface of every car is a separate draw, and the GPU
+## driver's per-draw cost is the largest CPU cost in a run. A traffic car's
+## body, its details (lamps, trim, plate) and its mirrors are merged into one
+## mesh with one surface per material (Paint, Gloss and Trim appear in
+## several): about 5 fewer draws per car, the same triangles and materials.
+## The sun shadow still comes from the plain body (a shadow-only copy), so
+## shadows are unchanged. Built once per model, with fresh distance LODs.
+static var _no_merge := OS.get_cmdline_user_args().has("--no-merge")   ## harness: A/B screenshots
+static var _merged := {}   # model id -> {"mesh": ArrayMesh}, or {} if not mergeable
+const MERGED_DIR := "res://assets/vehicles/merged/"
+static var rebuild_merged := false   ## the bake tool: ignore the baked meshes
+
+
+## What a merged mesh was made from: every part's surfaces (material,
+## vertex and index counts) and the parts' bounds.
+static func merge_fingerprint(body: MeshInstance3D, details: MeshInstance3D, mirrors: MeshInstance3D) -> String:
+	var parts := []
+	for mi in [body, details, mirrors]:
+		if mi == null:
+			parts.append("-")
+			continue
+		var m: Mesh = (mi as MeshInstance3D).mesh
+		var surf := []
+		for i in m.get_surface_count():
+			var mat: Material = m.surface_get_material(i)
+			surf.append("%s:%d:%d" % [mat.resource_name if mat else "", m.surface_get_array_len(i), m.surface_get_array_index_len(i)])
+		parts.append("%s|%s|%s" % [",".join(surf), m.get_aabb(), mi.transform])
+	return str(";".join(parts).hash())
+
+
+func _merge_traffic_parts() -> void:
+	var body := _body as MeshInstance3D
+	if body == null or _model.find_child("Wheel_F", true, false) != null:   # bikes: as built
+		return
+	var details := body.get_node_or_null("Details") as MeshInstance3D
+	var mirrors := _model.find_child("Mirrors", true, false) as MeshInstance3D
+	if details == null:
+		return
+	if not _merged.has(_model_id):
+		# Lamp glow positions come from the original lamp surfaces.
+		if not _lamp_cache.has(_model_id):
+			_lamp_cache[_model_id] = {"tail": _lamp_centres(["Taillight"], true), "head": _lamp_centres(["Headlight"], false)}
+		# Baked by tools/bake_merged_cars.gd (making the distance LODs takes
+		# ~10 ms a model); used only if made from exactly these parts.
+		var fp := merge_fingerprint(body, details, mirrors)
+		var path := MERGED_DIR + _model_id + ".res"
+		var baked: ArrayMesh = load(path) if not rebuild_merged and ResourceLoader.exists(path) else null
+		if baked and baked.get_meta("fingerprint", "") == fp:
+			_merged[_model_id] = {"mesh": baked}
+		else:
+			_merged[_model_id] = _build_merged(body, details, mirrors)
+			if not _merged[_model_id].is_empty():
+				(_merged[_model_id]["mesh"] as ArrayMesh).set_meta("fingerprint", fp)
+	var entry: Dictionary = _merged[_model_id]
+	if entry.is_empty():
+		return
+	var shadow := MeshInstance3D.new()
+	shadow.name = "BodyShadow"
+	shadow.mesh = body.mesh
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	body.mesh = entry["mesh"]
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(shadow)
+	details.get_parent().remove_child(details)
+	details.free()
+	if mirrors:
+		mirrors.get_parent().remove_child(mirrors)
+		mirrors.free()
+
+
+## One surface per material from the body, details and mirrors (in the
+## body's space). Returns {} when the parts can't be merged safely.
+func _build_merged(body: MeshInstance3D, details: MeshInstance3D, mirrors: MeshInstance3D) -> Dictionary:
+	var to_body := _relative_xform(body).affine_inverse()
+	var groups := {}   # material name -> {"mat": Material, "parts": [[arrays, xform]]}
+	var order: Array[String] = []
+	for mi: MeshInstance3D in [body, details, mirrors]:
+		if mi == null:
+			continue
+		var xf := to_body * _relative_xform(mi)
+		for i in mi.mesh.get_surface_count():
+			if mi.mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
+				return {}
+			var arr := mi.mesh.surface_get_arrays(i)
+			for k in [Mesh.ARRAY_BONES, Mesh.ARRAY_WEIGHTS, Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM1,
+					Mesh.ARRAY_CUSTOM2, Mesh.ARRAY_CUSTOM3]:
+				if arr[k] != null:
+					return {}
+			if (mi.mesh as ArrayMesh).get_blend_shape_count() > 0:
+				return {}
+			var mat := mi.mesh.surface_get_material(i)
+			var key := mat.resource_name if mat else ""
+			if key == "":
+				return {}
+			if not groups.has(key):
+				groups[key] = {"mat": mat, "parts": []}
+				order.append(key)
+			groups[key]["parts"].append([arr, xf])
+	var im := ImporterMesh.new()
+	for key in order:
+		var g: Dictionary = groups[key]
+		im.add_surface(Mesh.PRIMITIVE_TRIANGLES, _concat_arrays(g["parts"]), [], {}, g["mat"], key)
+	im.generate_lods(60.0, 25.0, [])
+	return {"mesh": im.get_mesh()}
+
+
+static func _concat_arrays(parts: Array) -> Array:
+	var has := {}
+	for p in parts:
+		for k in [Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT, Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
+			if p[0][k] != null:
+				has[k] = true
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var tans := PackedFloat32Array()
+	var cols := PackedColorArray()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for p in parts:
+		var a: Array = p[0]
+		var xf: Transform3D = p[1]
+		var ident := xf.is_equal_approx(Transform3D.IDENTITY)
+		var base := verts.size()
+		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var n := v.size()
+		if ident:
+			verts.append_array(v)
+		else:
+			for q in v:
+				verts.append(xf * q)
+		if has.has(Mesh.ARRAY_NORMAL):
+			if a[Mesh.ARRAY_NORMAL] == null:
+				for i in n:
+					norms.append(Vector3.UP)
+			elif ident:
+				norms.append_array(a[Mesh.ARRAY_NORMAL])
+			else:
+				for q: Vector3 in a[Mesh.ARRAY_NORMAL]:
+					norms.append((xf.basis * q).normalized())
+		if has.has(Mesh.ARRAY_TANGENT):
+			var t = a[Mesh.ARRAY_TANGENT]
+			if t == null:
+				for i in n:
+					tans.append_array([1.0, 0.0, 0.0, 1.0])
+			elif ident:
+				tans.append_array(t)
+			else:
+				for i in n:
+					var tv: Vector3 = (xf.basis * Vector3(t[i * 4], t[i * 4 + 1], t[i * 4 + 2])).normalized()
+					tans.append_array([tv.x, tv.y, tv.z, t[i * 4 + 3]])
+		if has.has(Mesh.ARRAY_COLOR):
+			if a[Mesh.ARRAY_COLOR] == null:
+				for i in n:
+					cols.append(Color.WHITE)
+			else:
+				cols.append_array(a[Mesh.ARRAY_COLOR])
+		if has.has(Mesh.ARRAY_TEX_UV):
+			if a[Mesh.ARRAY_TEX_UV] == null:
+				uv.resize(uv.size() + n)
+			else:
+				uv.append_array(a[Mesh.ARRAY_TEX_UV])
+		if has.has(Mesh.ARRAY_TEX_UV2):
+			if a[Mesh.ARRAY_TEX_UV2] == null:
+				uv2.resize(uv2.size() + n)
+			else:
+				uv2.append_array(a[Mesh.ARRAY_TEX_UV2])
+		if a[Mesh.ARRAY_INDEX] == null:
+			for i in n:
+				idx.append(base + i)
+		else:
+			for i: int in a[Mesh.ARRAY_INDEX]:
+				idx.append(base + i)
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = verts
+	if has.has(Mesh.ARRAY_NORMAL):
+		out[Mesh.ARRAY_NORMAL] = norms
+	if has.has(Mesh.ARRAY_TANGENT):
+		out[Mesh.ARRAY_TANGENT] = tans
+	if has.has(Mesh.ARRAY_COLOR):
+		out[Mesh.ARRAY_COLOR] = cols
+	if has.has(Mesh.ARRAY_TEX_UV):
+		out[Mesh.ARRAY_TEX_UV] = uv
+	if has.has(Mesh.ARRAY_TEX_UV2):
+		out[Mesh.ARRAY_TEX_UV2] = uv2
+	out[Mesh.ARRAY_INDEX] = idx
+	return out
+
+
+## Where the tyres touch the road, in world space (skid marks, tyre smoke).
+func wheel_points() -> Array:
+	var out := []
+	for w in _wheels:
+		var n := w["node"] as Node3D
+		var p := n.global_position
+		out.append(Vector3(p.x, 0.0, p.z))
+	return out
+
+
+## The back tyres only (skid marks under braking): where they touch the road.
+func rear_wheel_points() -> Array:
+	var out := []
+	for w in _wheels:
+		if w["steer"]:
+			continue
+		var p := (w["node"] as Node3D).global_position
+		out.append(Vector3(p.x, 0.0, p.z))
+	return out
+
+
+## Exhaust pipe tips in world space (exhaust haze); the rear centre if none.
+func pipe_points() -> Array:
+	var out := []
+	for i in range(0, _flame_nodes.size(), 2):
+		out.append(_flame_nodes[i].global_position)
+	if out.is_empty() and _model:
+		out.append(to_global(Vector3(0.0, 0.35, length * 0.5)))
+	return out
+
+
+## Over the engine (damage smoke): the front of the car, or the middle of a bike.
+func bonnet_point() -> Vector3:
+	return to_global(Vector3(0.0, 0.9, -length * (0.12 if is_bike else 0.32)))
 
 
 ## Exhaust flames (player car): crossed quads at each pipe, lit by
@@ -288,8 +581,10 @@ func set_nitro(on: bool) -> void:
 
 
 ## A pop (1.0) or a crackle (~0.4) from the exhaust.
-func exhaust_pop(strength: float) -> void:
-	_flame_k = maxf(_flame_k, strength)
+## Real cars don't spit flames at every shift (playtest: the red flashes
+## behind the car looked fake), so pops are heard, not seen; only nitro shows a flame.
+func exhaust_pop(_strength: float) -> void:
+	pass
 
 
 ## Patrol car: POLICE on both doors and a light that washes the road in
@@ -363,7 +658,7 @@ func _roof_line(id: String) -> float:
 		var g := mi as MeshInstance3D
 		for i in g.mesh.get_surface_count():
 			var src := g.mesh.surface_get_material(i)
-			if src == null or src.resource_name != "Glass":
+			if src == null or not (src.resource_name == "Glass" or src.resource_name == "GlassTint"):
 				continue
 			for v in g.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
 				low = minf(low, (v as Vector3).y)
@@ -386,6 +681,11 @@ func set_paint_finish(index: int) -> void:
 	_paint.set_shader_parameter("roughness", f[2])
 	_paint.set_shader_parameter("reflect_mul", f[3])
 	_paint.set_shader_parameter("pearl", f[4])
+
+
+## Road dust on the paint and glass: 0 clean .. 1 dusty.
+func set_dirt(amount: float) -> void:
+	_paint.set_shader_parameter("dirt", clampf(amount, 0.0, 1.0))
 
 
 ## Solid (low metallic, a bit rougher) to metallic paint.
@@ -422,6 +722,7 @@ func set_headlights(on: bool) -> void:
 			l.shadow_enabled = false
 			l.position = Vector3(side * width * 0.32, y, z)
 			l.rotation.x = deg_to_rad(-2.2)
+			l.light_cull_mask = BEAM_MASK
 			add_child(l)
 			_lights.append(l)
 		var low := SpotLight3D.new()
@@ -433,8 +734,22 @@ func set_headlights(on: bool) -> void:
 		low.shadow_enabled = false
 		low.position = Vector3(0, y, z)
 		low.rotation.x = deg_to_rad(-9.0)
+		low.light_cull_mask = BEAM_MASK
 		add_child(low)
 		_lights.append(low)
+		if persistent_lights:   # the player's car: a soft share of the beam for the cars ahead
+			var tb := SpotLight3D.new()
+			tb.light_color = Color(1.0, 0.96, 0.88)
+			tb.set_meta("energy", 3.2)
+			tb.spot_range = 90.0
+			tb.spot_angle = 40.0
+			tb.spot_attenuation = 1.2
+			tb.shadow_enabled = false
+			tb.position = Vector3(0, y, z)
+			tb.rotation.x = deg_to_rad(-1.5)
+			tb.light_cull_mask = TRAFFIC_LAYER
+			add_child(tb)
+			_lights.append(tb)
 	if not persistent_lights:
 		_head_k = _head_target   # traffic: no fade needed
 	_apply_headlights()
@@ -450,9 +765,15 @@ func _apply_headlights() -> void:
 
 ## Hides the car itself (cockpit view) but keeps its lights shining.
 func set_body_visible(on: bool) -> void:
+	if on == _body_shown:   # called every frame: only act on a change
+		return
+	_body_shown = on
 	for c in get_children():
-		if not c is Light3D:
-			(c as Node3D).visible = on if c is Node3D else true
+		if c is Light3D or _blinkers.has(c):   # signals keep their own blink
+			continue
+		if c is Node3D:
+			(c as Node3D).visible = on and (_wet_on or not (c as Node).is_in_group("wet_glow"))
+var _body_shown := true
 
 
 ## Night: a soft warm light above and behind the car, like passing under
@@ -553,10 +874,109 @@ static func _band_material() -> Material:
 	return _shared["PlateBand"]
 
 
+## Lamp flares on traffic (shaders/lamp_flare.gdshader): tail lamps always
+## (running lights, so cars far ahead show as red dots), headlamps at night.
+## One mesh per car; lamp centres come from the model's lamp surfaces.
+static var _lamp_cache: Dictionary = {}
+var _flare: MeshInstance3D
+var _head_flare: MeshInstance3D
+func _add_flares() -> void:
+	_flare = null
+	_head_flare = null
+	if persistent_lights or _model_id.ends_with("_wreck"):
+		return
+	if not _lamp_cache.has(_model_id):
+		_lamp_cache[_model_id] = {"tail": _lamp_centres(["Taillight"], true), "head": _lamp_centres(["Headlight"], false)}
+	var lamps: Dictionary = _lamp_cache[_model_id]
+	if not _shared.has("FlareTail"):
+		for k in ["FlareTail", "FlareBrake", "FlareHead"]:
+			var m := ShaderMaterial.new()
+			m.shader = preload("res://shaders/lamp_flare.gdshader")
+			_shared[k] = m
+		(_shared["FlareHead"] as ShaderMaterial).set_shader_parameter("color", Color(1.0, 0.95, 0.85))
+		(_shared["FlareBrake"] as ShaderMaterial).set_shader_parameter("size", 0.22)
+		_apply_flare_light()
+	_flare = _flare_mesh(lamps["tail"], "FlareTail")
+	_head_flare = _flare_mesh(lamps["head"], "FlareHead")
+	if _head_flare:
+		_head_flare.add_to_group("head_flare")
+		_head_flare.visible = _night_on
+
+
+func _flare_mesh(centres: PackedVector3Array, mat: String) -> MeshInstance3D:
+	if centres.is_empty():
+		return null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for c in centres:
+		for uv in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			st.set_uv(uv)
+			st.add_vertex(c)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _shared[mat]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 2.0   # the quads are built in the shader, around points
+	_model.add_child(mi)
+	return mi
+
+
+## Left and right lamp centres (bikes: one) from the surfaces with these
+## materials, at the rear-most (tail) or front-most (head) face.
+func _lamp_centres(mats: Array, rear: bool) -> PackedVector3Array:
+	var sums := {-1: Vector3.ZERO, 1: Vector3.ZERO}
+	var counts := {-1: 0, 1: 0}
+	var edge := -1e9 if rear else 1e9
+	for mi in _model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		var xf := _relative_xform(m)
+		for i in m.mesh.get_surface_count():
+			var src := m.mesh.surface_get_material(i)
+			if src == null or not mats.has(src.resource_name):
+				continue
+			var verts: PackedVector3Array = m.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+			for v0 in verts:
+				var v: Vector3 = xf * v0
+				var sd := 1 if v.x >= 0.0 else -1
+				sums[sd] += v
+				counts[sd] += 1
+				edge = maxf(edge, v.z) if rear else minf(edge, v.z)
+	var out := PackedVector3Array()
+	if is_bike:
+		var n: int = counts[-1] + counts[1]
+		if n > 0:
+			var c: Vector3 = (sums[-1] + sums[1]) / float(n)
+			out.append(Vector3(c.x, c.y, edge))
+		return out
+	for sd in [-1, 1]:
+		if counts[sd] > 0:
+			var c: Vector3 = sums[sd] / float(counts[sd])
+			out.append(Vector3(c.x, c.y, edge))
+	return out
+
+
+static var _night_on := false
+static func _apply_flare_light() -> void:
+	if not _shared.has("FlareTail"):
+		return
+	(_shared["FlareTail"] as ShaderMaterial).set_shader_parameter("energy", 1.6 if _night_on else 0.9)
+	(_shared["FlareBrake"] as ShaderMaterial).set_shader_parameter("energy", 4.0 if _night_on else 2.6)
+	(_shared["FlareHead"] as ShaderMaterial).set_shader_parameter("energy", 1.4)
+	# At night a dark car close ahead is just its lamps: keep their glow on nearer.
+	for k in ["FlareTail", "FlareBrake"]:
+		(_shared[k] as ShaderMaterial).set_shader_parameter("near_from", 4.0 if _night_on else 14.0)
+
+
 ## Night makes every car's lamps glow brighter (shared materials).
 static func set_night(on: bool) -> void:
+	_night_on = on
+	_apply_flare_light()
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree:
+		tree.call_group("head_flare", "set_visible", on)
 	(shared_material("Headlight") as StandardMaterial3D).emission_energy_multiplier = 5.0 if on else 2.6
-	(shared_material("TailOff") as StandardMaterial3D).emission_energy_multiplier = 2.2 if on else 1.0
+	# Lit in daylight too (running lights): red points that pick out the cars ahead.
+	(shared_material("TailOff") as StandardMaterial3D).emission_energy_multiplier = 1.6 if on else 2.6   # dim at night: the brake lamps stand out
 	(shared_material("TailOn") as StandardMaterial3D).emission_energy_multiplier = 14.0 if on else 12.0
 	(shared_material("TailLens") as StandardMaterial3D).emission_energy_multiplier = 0.8 if on else 0.25
 
@@ -571,13 +991,18 @@ func _optimise_parts() -> void:
 	for mi in _model.find_children("*", "MeshInstance3D", true, false):
 		var g := mi as MeshInstance3D
 		var n := str(g.name)
-		if not (n.begins_with("Body") or n.begins_with("Rounded")):
+		# bikes cast no sun shadow at all: the thin bike and rider made a
+		# ragged black blob beside it (playtest); the contact shade stays
+		if is_bike or not (n.begins_with("Body") or n.begins_with("Rounded")):
 			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if n.begins_with("Wheel"):
 			g.visibility_range_end = 140.0 if is_bike else 45.0
 			g.visibility_range_end_margin = 5.0
 		elif n.begins_with("Exhaust"):
 			g.visibility_range_end = 30.0
+		elif n.begins_with("Interior"):   # only seen up close, through the tinted glass
+			g.visibility_range_end = 40.0
+			g.visibility_range_end_margin = 4.0
 
 
 func _apply_materials(n: Node) -> void:
@@ -596,7 +1021,9 @@ func _apply_materials(n: Node) -> void:
 						_paint.set_shader_parameter("base_tex", (src as BaseMaterial3D).albedo_texture)
 						_paint.set_shader_parameter("mask_tex", load("res://assets/vehicles/%s_mask.png" % _model_id))
 						var nmap := "res://assets/vehicles/%s_normal.png" % _model_id
-						if ResourceLoader.exists(nmap):   # surface detail (player cars)
+						if _model_id in CLEAN_PAINT:
+							_paint.set_shader_parameter("clean_paint", true)
+						elif ResourceLoader.exists(nmap):   # surface detail (player cars)
 							_paint.set_shader_parameter("normal_tex", load(nmap))
 							_paint.set_shader_parameter("has_normal_tex", true)
 						_paint.set_shader_parameter("tail_glow", 0.6)
@@ -605,9 +1032,12 @@ func _apply_materials(n: Node) -> void:
 				"Taillight":
 					mi.set_surface_override_material(i, shared_material("TailOff"))
 					_tail_slots.append([mi, i])
+				"BrakeLight":   # third brake light: a dark red lens until the brakes go on
+					mi.set_surface_override_material(i, shared_material("Brake3Off"))
+					_brake3_slots.append([mi, i])
 				"Rim":
 					mi.set_surface_override_material(i, _rim)
-				"Glass", "Trim", "Chrome", "Tire", "TireTex", "Headlight", "TailLens", "Plate", "Gloss", "Caliper", "SirenRed", \
+				"Glass", "GlassTint", "Interior", "Trim", "Grille", "Reflector", "Chrome", "Tire", "TireTex", "Headlight", "TailLens", "Plate", "Gloss", "Caliper", "SirenRed", \
 						"SirenBlue", "Cracked":
 					mi.set_surface_override_material(i, shared_material(key))
 	for c in n.get_children():
@@ -654,6 +1084,75 @@ func _add_shadow() -> void:
 	add_child(q)
 
 
+## Night, wet road: the tail lamps' red reflection, a quad on the road behind
+## the car (shaders/wet_glow.gdshader). Hidden by day and in the garage.
+func _add_wet_glow() -> void:
+	if not _shared.has("WetGlow"):
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/wet_glow.gdshader")
+		_shared["WetGlow"] = m
+		var mb := m.duplicate() as ShaderMaterial   # bikes: one lamp in the middle
+		mb.set_shader_parameter("lamp_u", 0.0)
+		mb.set_shader_parameter("lamp_w", 0.12)
+		_shared["WetGlowBike"] = mb
+	# Not behind the player's own car: right under the camera the flat
+	# streak read as a red glow painted on the road (playtest).
+	if not persistent_lights:
+		_add_tail_streak()
+	# ...and the pool of light the headlights throw on the road ahead (traffic:
+	# the player's car has real spot lights).
+	if persistent_lights:
+		return
+	_add_head_pool()
+
+
+func _add_tail_streak() -> void:
+	var q := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	var reach := 4.0
+	mesh.size = Vector2(maxf(width, 0.9) * 1.25, reach)
+	q.mesh = mesh
+	q.material_override = _shared["WetGlowBike" if is_bike else "WetGlow"]
+	q.rotation.x = -PI / 2
+	# QuadMesh UV.y runs from -z to +z once laid flat: bumper end first.
+	q.position = Vector3(0.0, 0.065, length * 0.5 - 0.3 + reach * 0.5)
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	q.visibility_range_end = 160.0
+	q.visible = _wet_on
+	q.add_to_group("wet_glow")
+	add_child(q)
+
+
+func _add_head_pool() -> void:
+	if not _shared.has("HeadPool"):
+		var hp := ShaderMaterial.new()
+		hp.shader = preload("res://shaders/head_pool.gdshader")
+		_shared["HeadPool"] = hp
+		var hb := hp.duplicate() as ShaderMaterial
+		hb.set_shader_parameter("lamp_u", 0.0)
+		hb.set_shader_parameter("energy", 0.4)
+		_shared["HeadPoolBike"] = hb
+	var f := MeshInstance3D.new()
+	var fm := QuadMesh.new()
+	var throw := 14.0
+	fm.size = Vector2(maxf(width, 0.9) * 3.0, throw)
+	f.mesh = fm
+	f.material_override = _shared["HeadPoolBike" if is_bike else "HeadPool"]
+	f.rotation.x = PI / 2   # flat, UV.y = 0 at the bumper end (+z side of the quad)
+	f.position = Vector3(0.0, 0.07, -length * 0.5 + 0.2 - throw * 0.5)
+	f.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	f.visibility_range_end = 160.0
+	f.visible = _wet_on
+	f.add_to_group("wet_glow")
+	add_child(f)
+
+
+## Turns the wet-road tail-lamp reflections on (night drive) or off.
+static func set_wet(tree: SceneTree, on: bool) -> void:
+	_wet_on = on
+	tree.call_group("wet_glow", "set_visible", on)
+
+
 func _add_blinkers(aabb: AABB) -> void:
 	var box := BoxMesh.new()
 	box.size = Vector3(0.12, 0.07, 0.05)
@@ -676,34 +1175,81 @@ func _add_blinkers(aabb: AABB) -> void:
 			_blinkers.append(b)
 
 
+var _brake_lamp: OmniLight3D
 func set_brake(on: bool) -> void:
 	if on == _braking:
 		return
 	_braking = on
-	var m := shared_material("TailOn" if on else "TailOff")
+	var m: Material = _tail_mat if (persistent_lights and _tail_mat) else shared_material("TailOn" if on else "TailOff")
 	if _textured:
-		_paint.set_shader_parameter("tail_glow", 4.0 if on else 0.6)
+		_paint.set_shader_parameter("tail_glow", 2.4 if on else 0.6)   # stronger washes out to white
 	for slot in _tail_slots:
 		(slot[0] as MeshInstance3D).set_surface_override_material(slot[1], m)
-	if brake_glow:
-		if _brake_light == null:
-			_brake_light = OmniLight3D.new()
-			_brake_light.light_color = Color(1.0, 0.05, 0.02)
-			_brake_light.light_energy = 1.6
-			_brake_light.omni_range = 3.5
-			_brake_light.shadow_enabled = false
-			add_child(_brake_light)
-		_brake_light.position = Vector3(0, 0.55, length * 0.5 + 0.6)
-		_brake_light.visible = on or persistent_lights
-		_brake_light.light_energy = 1.6 if on else 0.0
+	var m3 := shared_material("Brake3On" if on else "Brake3Off")
+	for slot in _brake3_slots:
+		(slot[0] as MeshInstance3D).set_surface_override_material(slot[1], m3)
+	if _flare:
+		_flare.material_override = _shared["FlareBrake" if on else "FlareTail"]
+	if persistent_lights:
+		# The player's brake lamps really light the road and bumper behind
+		# them red (a light, not a painted glow); strongest in the dark.
+		if _brake_lamp == null:
+			_brake_lamp = OmniLight3D.new()
+			_brake_lamp.light_color = Color(1.0, 0.08, 0.04)
+			_brake_lamp.omni_range = 5.0
+			_brake_lamp.omni_attenuation = 1.6
+			_brake_lamp.shadow_enabled = false
+			_brake_lamp.light_specular = 0.0   # it faces away: no glint in our own rear glass
+			_brake_lamp.position = Vector3(0.0, 0.4, length * 0.5 + 1.5)
+			add_child(_brake_lamp)
+		_brake_lamp.position = Vector3(0.0, 0.4, length * 0.5 + 1.5)
+		_brake_lamp.light_energy = (1.3 if _night_on else 0.3) if on else 0.0
+		_brake_lamp.visible = on
 
 
 ## dir: -1 left, 1 right, 0 off, 2 hazard lights (both sides).
+## Traffic: small indicator lamps. The player's car blinks its own tail
+## lamp on that side amber (playtest: no separate yellow boxes).
 func set_blinker(dir: int, dt: float) -> void:
+	if dir != 0 and _blink_dir == 0:
+		_blink_clock = 0.0   # a fresh signal starts lit
+	_blink_dir = dir
 	_blink_clock += dt
 	var lit := dir != 0 and fmod(_blink_clock, 0.7) < 0.38
 	for b in _blinkers:
 		b.visible = lit and (dir == 2 or signf(b.get_meta("side")) == float(dir))
+	if persistent_lights:
+		_update_tail_lamps(((3.0 if is_bike else float(dir)) if lit else 0.0))   # a bike has one lamp
+
+
+var _blink_dir := 0
+var _tail_mat: ShaderMaterial
+var _lens_mat: ShaderMaterial
+var _tail_mat_on := false
+func _update_tail_lamps(blink: float) -> void:
+	if _tail_mat == null:
+		_tail_mat = ShaderMaterial.new()
+		_tail_mat.shader = preload("res://shaders/tail_lamp.gdshader")
+		_lens_mat = ShaderMaterial.new()   # the lamp's inner lens: the part you mostly see
+		_lens_mat.shader = _tail_mat.shader
+		_lens_mat.set_shader_parameter("off_albedo", Color(0.18, 0.01, 0.01))
+		_lens_mat.set_shader_parameter("amber", 2.0)
+	if not _tail_mat_on:
+		_tail_mat_on = true
+		for slot in _tail_slots:
+			(slot[0] as MeshInstance3D).set_surface_override_material(slot[1], _tail_mat)
+		for mi in _model.find_children("*", "MeshInstance3D", true, false):
+			var g := mi as MeshInstance3D
+			for i in g.mesh.get_surface_count():
+				var src := g.mesh.surface_get_material(i)
+				if src and src.resource_name == "TailLens":
+					g.set_surface_override_material(i, _lens_mat)
+	_tail_mat.set_shader_parameter("glow", (2.4 if _night_on else 3.0) if _braking else (1.6 if _night_on else 2.6))
+	_lens_mat.set_shader_parameter("glow", 1.05 if _braking else (0.45 if _night_on else 0.2))   # brighter red goes peach on screen
+	_tail_mat.set_shader_parameter("blink_side", blink)
+	_lens_mat.set_shader_parameter("blink_side", blink)
+	if _textured:
+		_paint.set_shader_parameter("blink_side", blink)
 
 
 ## speed m/s, steer radians for front wheels, roll/pitch radians for body.
@@ -716,7 +1262,11 @@ func animate(dt: float, speed: float, steer: float, roll: float, pitch: float) -
 		_flame_k = maxf(0.0, _flame_k - dt * 9.0)
 		for m in _flames:
 			m.set_shader_parameter("flame", _flame_k)
-	for w in _wheels:
+	# Wheels stop drawing at 45-50 m (bikes 140-145 m): beyond that, turning
+	# them only costs CPU. The spin angle keeps counting, so they are right
+	# again the moment they come into view.
+	var wheels_seen := not view_z_set or absf(global_position.z - view_z) < (150.0 if is_bike else 55.0)
+	for w in (_wheels if wheels_seen else []):
 		var base: Transform3D = w["base"]
 		var yaw := steer if w["steer"] else 0.0
 		var b := Basis(Vector3.UP, yaw) * base.basis * Basis(Vector3.RIGHT, _spin * float(w["sign"]))
@@ -724,8 +1274,9 @@ func animate(dt: float, speed: float, steer: float, roll: float, pitch: float) -
 	if is_bike:
 		# The whole bike leans about the tyre contact line: into the turn,
 		# much further than a car's body rolls out of it.
-		var want := PARKED_LEAN if _parked else clampf(roll * 7.0, -0.55, 0.55)
-		lean = lerpf(lean, want, 1.0 - exp(-8.0 * dt))
+		# a gentle lean, eased in (playtest: the bike swung too much)
+		var want := PARKED_LEAN if _parked else clampf(roll * 2.5, -0.1, 0.1)
+		lean = lerpf(lean, want, 1.0 - exp((4.0 if _parked else 3.5) * -dt))
 		_model.transform = Transform3D(Basis(Vector3.BACK, -lean) * Basis(Vector3.RIGHT, pitch * 0.4), Vector3.ZERO)
 		return
 	if _body:
@@ -734,3 +1285,6 @@ func animate(dt: float, speed: float, steer: float, roll: float, pitch: float) -
 		var t := Transform3D(Basis.IDENTITY, pivot) * Transform3D(rot, Vector3.ZERO) \
 				* Transform3D(Basis.IDENTITY, -pivot)
 		_body.transform = t * _body_base
+		for sw in _sway:   # the windows and mirrors move with the body, as one car
+			if is_instance_valid(sw[0]):
+				(sw[0] as Node3D).transform = t * (sw[1] as Transform3D)

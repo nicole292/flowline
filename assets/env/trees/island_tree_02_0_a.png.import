@@ -3,20 +3,22 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cjmhmmpc83714"
-path="res://.godot/imported/island_tree_02_0_a.png-4fb190c875a4fc9571f9859caae7cc9f.ctex"
+path.bptc="res://.godot/imported/island_tree_02_0_a.png-4fb190c875a4fc9571f9859caae7cc9f.bptc.ctex"
+path.astc="res://.godot/imported/island_tree_02_0_a.png-4fb190c875a4fc9571f9859caae7cc9f.astc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/env/trees/island_tree_02_0_a.png"
-dest_files=["res://.godot/imported/island_tree_02_0_a.png-4fb190c875a4fc9571f9859caae7cc9f.ctex"]
+dest_files=["res://.godot/imported/island_tree_02_0_a.png-4fb190c875a4fc9571f9859caae7cc9f.bptc.ctex", "res://.godot/imported/island_tree_02_0_a.png-4fb190c875a4fc9571f9859caae7cc9f.astc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

@@ -5,6 +5,9 @@ shader_type spatial;
 
 #include "res://shaders/bend.gdshaderinc"
 
+// Mipmapped textures (fewer texture reads, no far shimmer); the bias keeps
+// the near road and grass as crisp as the full-size texture looked.
+const float MIP_BIAS = -1.0;
 uniform sampler2D albedo_tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rough_tex : repeat_enable, filter_linear_mipmap_anisotropic;
@@ -15,13 +18,14 @@ uniform int lanes = 4;
 uniform float center_x = 0.0;
 uniform float dash_period = 12.0;
 uniform float dash_length = 3.0;
-uniform float darkness = 0.36;
-uniform float wetness = 0.0;
+uniform float darkness = 0.30;   // fresh, dark asphalt: the cars and lines stand out
+uniform float wetness = 0.0;        // night: the road is wet after rain (darker, glossy, puddles, long light reflections)
 uniform bool two_way = false;        // solid double centre line between lanes 2 and 3
 uniform float lamps = 0.0;           // night: warm light pools under the median lamps
 uniform float lamp_x = -6.25;
 uniform float lamp_x2 = -11.75;
 uniform float lamp_period = 60.0;
+uniform float stud_period = 24.0;    // raised reflective road studs (cat's eyes) along the lines
 // Tunnels: two world-z ranges (from, to with from > to). Inside, the road is
 // out of the daylight and lit by the tunnel's lamp rows.
 uniform vec4 tunnels = vec4(-1e9, 1e9, -1e9, 1e9);
@@ -47,8 +51,8 @@ float line_mask(float d, float half_w) {
 void fragment() {
 	vec2 p = wpos.xz;
 	vec2 uv = p / tile;
-	vec3 a1 = texture(albedo_tex, uv).rgb;
-	vec3 a2 = texture(albedo_tex, uv * 0.37 + vec2(0.31, 0.17)).rgb;
+	vec3 a1 = texture(albedo_tex, uv, MIP_BIAS).rgb;
+	vec3 a2 = texture(albedo_tex, uv * 0.37 + vec2(0.31, 0.17), MIP_BIAS).rgb;
 	float big = texture(noise_tex, p * 0.02).r;
 	float mid = texture(noise_tex, p * 0.15).r;
 	vec3 asphalt = mix(a1, a2, 0.4) * darkness * (0.78 + 0.38 * big) * (0.92 + 0.12 * mid);
@@ -59,18 +63,28 @@ void fragment() {
 	// Repair patches: darker, smoother rectangles of newer asphalt.
 	float patch_n = texture(noise_tex, vec2(floor(lx_road / lane_width) * 0.37, floor(p.y / 20.0) * 0.25)).r;
 	float patch = step(0.72, patch_n) * step(abs(lx_road), half_road);
-	asphalt = mix(asphalt, asphalt * 0.72, patch);
+	asphalt = mix(asphalt, asphalt * 0.9, patch);   // subtle: newer, a shade darker
 	// Polished, darker tyre tracks and an oily centre stripe in each lane.
 	float lx = mod(lx_road + half_road, lane_width) - lane_width * 0.5;
 	float in_road = step(abs(lx_road), half_road);
 	float track = smoothstep(0.45, 0.0, abs(abs(lx) - 0.86)) * in_road;
 	float oil = smoothstep(0.35, 0.0, abs(lx)) * in_road;
 	asphalt *= 1.0 - 0.16 * track - 0.08 * oil * mid;
-	float rough = texture(rough_tex, uv).r * 0.25 + 0.68 - 0.12 * track - 0.06 * patch;
+	// (No crack sealing or painted skid marks: the user read them as a broken road.)
+	float rough = texture(rough_tex, uv, MIP_BIAS).r * 0.25 + 0.68 - 0.12 * track - 0.06 * patch;
 
+	// Rumble strips on the shoulders, just outside the edge lines: milled
+	// grooves across the asphalt (dark ribs and a ridged normal).
+	float sh = abs(lx_road) - half_road;
+	float rumble = step(0.05, sh) * step(sh, 0.62);
+	float rib = smoothstep(0.08, 0.0, abs(mod(p.y, 0.5) - 0.25) - 0.06);
+	asphalt *= 1.0 - 0.32 * rumble * rib;
+
+	// Edge lines: solid and wide, yellow by the median, white on the outside.
 	float paint = 0.0;
-	paint = max(paint, line_mask(lx_road + half_road - 0.25, 0.09));
-	paint = max(paint, line_mask(lx_road - half_road + 0.25, 0.09));
+	float edge_l = line_mask(lx_road + half_road - 0.25, 0.11);
+	float edge_r = line_mask(lx_road - half_road + 0.25, 0.11);
+	paint = max(paint, max(edge_l, edge_r));
 	float zz = mod(p.y, dash_period);
 	float fwz = max(fwidth(p.y), 0.001);
 	float dash = smoothstep(0.0, fwz, zz) * (1.0 - smoothstep(dash_length - fwz, dash_length + fwz, zz));
@@ -83,13 +97,38 @@ void fragment() {
 			paint = max(paint, line_mask(lx_road - x0, 0.075) * dash);
 		}
 	}
-	// Worn paint: aggregate shows through.
-	paint *= smoothstep(0.15, 0.55, a1.r * 0.8 + mid * 0.5);
+	// Lightly worn paint: a little aggregate shows through.
+	paint *= smoothstep(0.0, 0.4, a1.r * 0.8 + mid * 0.5);
+	vec3 line_col = mix(vec3(0.9, 0.9, 0.87), vec3(0.95, 0.68, 0.08), edge_l / max(paint, 0.001) * step(0.001, paint));
 
-	vec3 col = mix(asphalt, vec3(0.78, 0.78, 0.75), paint);
+	// Road studs: small raised reflectors in the gaps between the dashes
+	// and along both edge lines. By day white/amber dots; at night (lamps > 0)
+	// they catch the headlights and glow far down the road.
+	float sz = mod(p.y + stud_period * 0.5 - dash_length - 1.5, stud_period) - stud_period * 0.5;
+	float stud = 0.0;
+	float amber = 0.0;
+	float sy = 1.0 - smoothstep(0.07, 0.07 + fwz, abs(sz));
+	for (int k = 1; k < lanes; k++) {
+		float x0 = -half_road + float(k) * lane_width;
+		stud = max(stud, line_mask(lx_road - x0, 0.065) * sy);
+	}
+	float sl = line_mask(lx_road + half_road - 0.48, 0.06) * sy;
+	float sr = line_mask(lx_road - half_road + 0.48, 0.06) * sy;
+	amber = sl;
+	stud = max(stud, max(sl, sr));
+
+	vec3 col = mix(asphalt, line_col, paint);
+	vec3 stud_col = mix(vec3(0.85, 0.85, 0.8), vec3(1.0, 0.6, 0.05), amber);
+	col = mix(col, stud_col, stud);
 	float shoulder = smoothstep(half_road - 0.1, half_road + 0.05, abs(lx_road));
 	col *= mix(1.0, 1.08, shoulder);
 	float tun = in_tunnel(p.y);
+	// Wet road: water darkens the asphalt and fills the low spots (puddles,
+	// worn tyre tracks) with mirror-smooth water. Paint stays brighter.
+	float puddle = smoothstep(0.5, 0.6, big * 0.7 + mid * 0.45 + track * 0.12) * wetness * (1.0 - tun);
+	float wet = wetness * (1.0 - tun);
+	col *= mix(1.0, mix(0.62, 0.85, paint), wet);
+	col *= 1.0 - 0.35 * puddle;
 	ALBEDO = col * mix(1.0, 0.3, tun);
 	if (tun > 0.0) {
 		// warm pools from the lamp rows above each lane edge
@@ -98,15 +137,33 @@ void fragment() {
 	}
 	if (lamps > 0.0 && tun < 0.5) {
 		float dz = mod(p.y + lamp_period * 0.5, lamp_period) - lamp_period * 0.5;
-		float pool = exp(-pow((p.x - lamp_x) / 4.2, 2.0) - pow(dz / 11.0, 2.0));
-		pool += exp(-pow((p.x - lamp_x2) / 4.2, 2.0) - pow(dz / 11.0, 2.0));
-		EMISSION = col * pool * lamps * vec3(1.0, 0.72, 0.42) * 4.5;
+		// Each median column lights the whole carriageway, brightest under the
+		// lamp, the way real highway lighting does (it reached only the lane
+		// next to the median: the rest of the road was black at night).
+		float pool = exp(-pow((p.x - lamp_x) / 7.5, 2.0) - pow(dz / 17.0, 2.0));
+		pool += exp(-pow((p.x - lamp_x2) / 7.5, 2.0) - pow(dz / 17.0, 2.0));
+		pool += 0.18;   // spill between the columns
+		EMISSION += col * pool * lamps * vec3(1.0, 0.8, 0.6) * 4.0;
+		// On the wet road each lamp also shows as a long, narrow reflection
+		// stretched towards the viewer, brightest in the puddles.
+		float dzr = mod(p.y + lamp_period * 0.5 - 14.0, lamp_period) - lamp_period * 0.5;
+		float streak = exp(-pow((p.x - lamp_x) / 0.9, 2.0) - pow(dzr / 16.0, 2.0));
+		streak += exp(-pow((p.x - lamp_x2) / 0.9, 2.0) - pow(dzr / 16.0, 2.0));
+		EMISSION += vec3(1.0, 0.66, 0.32) * streak * lamps * wet * (0.35 + 0.9 * puddle) * (0.6 + 0.6 * mid);
 	}
-	NORMAL_MAP = texture(normal_tex, uv).rgb;
+	// Retro-reflection at night: road paint has glass beads in it that send
+	// headlight back to the driver, so the lines stay bright a long way
+	// ahead (the road's shape is readable in the dark); studs glow.
+	float cam_d = length(wpos - CAMERA_POSITION_WORLD);
+	float beam = smoothstep(220.0, 30.0, cam_d);
+	EMISSION += (stud_col * stud * 2.2 + line_col * paint * (0.05 + 0.55 * beam)) * lamps * (1.0 - tun);
+	NORMAL_MAP = texture(normal_tex, uv, MIP_BIAS).rgb;
+	NORMAL_MAP = mix(NORMAL_MAP, vec3(0.5, 0.5 + 0.35 * sin(p.y * 12.566), 1.0), rumble * 0.8);
 	// Grain detail fades out with distance: far away (and at grazing angles)
 	// a full-strength normal map turns into sparkling noise.
 	float near_detail = 1.0 - smoothstep(0.02, 0.12, length(fwidth(uv)));
 	NORMAL_MAP_DEPTH = mix(0.15, 0.7, near_detail) * mix(1.0, 0.3, paint);
-	ROUGHNESS = mix(mix(max(rough, 0.78), 0.6, paint), 0.1, wetness);
-	SPECULAR = 0.35;
+	ROUGHNESS = mix(mix(mix(max(rough, 0.78), 0.55, paint), 0.3, stud), mix(0.32, 0.04, puddle), wet);
+	SPECULAR = mix(0.35, 0.6, wet);
+	NORMAL_MAP_DEPTH *= 1.0 - 0.85 * puddle;   // standing water is flat
 }

@@ -29,6 +29,7 @@ var _back: Button
 var _title_pill: PanelContainer
 var _title: Label
 var _cash: Label
+var _ver_taps := 0
 var _level: Label
 var _xp: ProgressBar
 var _toast: Label
@@ -67,6 +68,9 @@ func setup(data: SaveData) -> void:
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	show_screen("home")
+	if save.refunded > 0:   # a car the player owned was taken out of the garage
+		toast("GARAGE UPDATE: %s REFUNDED" % UiTheme.money(save.refunded), UiTheme.GOOD)
+		save.refunded = 0
 
 
 ## The player's light/dark choice; until they make one, whatever the phone
@@ -442,6 +446,14 @@ func _build_garage() -> Control:
 	v.add_child(head)
 	_g["name"] = _label("", "Heading", 36)
 	v.add_child(_g["name"])
+	# Real numbers and what the car is like to drive.
+	_g["perf"] = _label("", "", 19)
+	_g["perf"].add_theme_color_override("font_color", UiTheme.AMBER)
+	v.add_child(_g["perf"])
+	_g["blurb"] = _label("", "Caption", 15)
+	_g["blurb"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_g["blurb"].custom_minimum_size = Vector2(200, 0)
+	v.add_child(_g["blurb"])
 	var tg := ButtonGroup.new()
 	var tabs := _segment(v)
 	for t in [["UPGRADE", "upgrade"], ["PAINT", "paint"], ["RIMS", "rims"], ["PLATE", "plate"]]:
@@ -504,6 +516,9 @@ func _refresh_garage() -> void:
 	_g["name"].text = String(car["name"]).to_upper()
 	_g["class"].text = String(car["class"]).to_upper()
 	_g["count"].text = "%d / %d" % [_gi + 1, CarCatalog.PLAYER_CARS.size()]
+	var perf := Progression.performance(Progression.stats_for(car, save.car_levels(id) if owned else {}))
+	_g["perf"].text = "TOP %d KM/H   ·   0-100 IN %.1f S" % [perf["top_kmh"], perf["zero_100"]]
+	_g["blurb"].text = String(car.get("blurb", ""))
 	var tab: VBoxContainer = _g["tab"]
 	for c in tab.get_children():
 		c.queue_free()
@@ -923,11 +938,31 @@ func _build_settings() -> Control:
 	var s := _screen()
 	var panel := VBoxContainer.new()
 	panel.add_theme_constant_override("separation", 16)
-	# Two 3-row cards side by side, so rows line up straight across.
+	# Two balanced columns: CONTROLS + CAMERA on the left, DISPLAY on the
+	# right (the last card in each column stretches, so both end level),
+	# then SOUND across the full width.
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 16)
 	panel.add_child(cols)
-	var look := _section(cols, "DISPLAY")
+	var left := VBoxContainer.new()
+	var right := VBoxContainer.new()
+	for c in [left, right]:
+		c.add_theme_constant_override("separation", 16)
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cols.add_child(c)
+	var ctl := _section(left, "CONTROLS")
+	_choice_row(ctl, "Steering", "controls", [["ARROWS", "buttons"], ["WHEEL", "wheel"], ["GYRO", "tilt"]])
+	# If a phone reports its tilt mirrored, GYRO steers the wrong way: flip it here.
+	_choice_row(ctl, "Gyro", "gyro", [["NORMAL", "normal"], ["INVERTED", "invert"]])
+	_choice_row(ctl, "Pedal", "gas", [["GAS PEDAL", "pedal"], ["AUTO", "auto"]])
+	_setting_row(ctl, "Sensitivity").add_child(_slider("steer_sensitivity", 0.5, 1.5))
+	_choice_row(ctl, "Hands", "skin", [["LIGHT", "light"], ["MEDIUM", "medium"], ["TAN", "tan"],
+			["BROWN", "brown"], ["DARK", "dark"]])
+	var cam := _section(left, "CAMERA")
+	_choice_seg(cam, "camera", [["CHASE", "near"], ["TOP", "top"], ["COCKPIT", "cockpit"]])
+	cam.get_parent().size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var look := _section(right, "DISPLAY")
+	look.get_parent().size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var sw := CheckButton.new()
 	sw.focus_mode = Control.FOCUS_NONE
 	sw.button_pressed = UiTheme.dark()
@@ -938,25 +973,13 @@ func _build_settings() -> Control:
 		_restyle.call_deferred())  # deferred: this switch is freed by the rebuild
 	_setting_row(look, "Dark mode").add_child(sw)
 	_choice_row(look, "Graphics", "quality", [["HIGH", "high"], ["SAVER", "low"]])
+	_choice_row(look, "Battery", "fps_cap", [["SAVER · 30 FPS", "30"], ["SMOOTH · 60 FPS", "60"]])
 	_choice_row(look, "Safe graphics", "safe_gfx", [["OFF", "off"], ["ON", "on"]])
 	_choice_row(look, "Speed", "units", [["KM/H", "kmh"], ["MPH", "mph"]])
-	_choice_row(look, "Engine", "engine_sound", [["CLASSIC", "classic"], ["SPORT", "sport"], ["MUSCLE", "muscle"]])
 	_choice_row(look, "Popup text", "popup", [["S", "s"], ["M", "m"], ["L", "l"], ["XL", "xl"]])
 	_choice_row(look, "FPS counter", "fps", [["OFF", "off"], ["ON", "on"]])
-	var ctl := _section(cols, "CONTROLS")
-	_choice_row(ctl, "Steering", "controls", [["ARROWS", "buttons"], ["WHEEL", "wheel"], ["GYRO", "tilt"]])
-	_choice_row(ctl, "Pedal", "gas", [["GAS PEDAL", "pedal"], ["AUTO", "auto"]])
-	_choice_row(ctl, "Hands", "skin", [["LIGHT", "light"], ["MEDIUM", "medium"], ["TAN", "tan"],
-			["BROWN", "brown"], ["DARK", "dark"]])
-	_setting_row(ctl, "Sensitivity").add_child(_slider("steer_sensitivity", 0.5, 1.5))
-	# If a phone reports its tilt mirrored, GYRO steers the wrong way: flip it here.
-	_choice_row(ctl, "Gyro", "gyro", [["NORMAL", "normal"], ["INVERTED", "invert"]])
-	for c in cols.get_children():
-		(c as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# Full-width cards: the camera views, then the three volumes side by side.
-	var cam := _section(panel, "CAMERA")
-	_choice_seg(cam, "camera", [["CHASE", "near"], ["TOP", "top"], ["COCKPIT", "cockpit"]])
 	var snd := _section(panel, "SOUND")
+	_choice_row(snd, "Engine", "engine_sound", [["CLASSIC", "classic"], ["SPORT", "sport"], ["MUSCLE", "muscle"]])
 	var vols := HBoxContainer.new()
 	vols.add_theme_constant_override("separation", 32)
 	for spec in [["Music", "music"], ["Effects", "sfx"], ["Engine", "engine"]]:
@@ -966,12 +989,24 @@ func _build_settings() -> Control:
 		v.add_child(_slider(spec[1]))
 		vols.add_child(v)
 	snd.add_child(vols)
-	# Which build this is (for bug reports), small at the very bottom.
-	var ver := _label("FLOWLINE  ·  build %s  ·  %s" % [ProjectSettings.get_setting("application/config/version", "?"),
-			RenderingServer.get_current_rendering_method()], "", 16)
-	ver.modulate.a = 0.6
-	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	panel.add_child(ver)
+	# Licence credit for the one model that asks for it (CC BY 4.0): the Vanta, and the wheels, mirrors and seats of the other cars.
+	var credit := _label("Vanta model and car wheels, mirrors and seats: \"Car Concept\" by Eric Chadwick, Darmstadt Graphics Group (CC BY 4.0), modified", "", 15)
+	credit.modulate.a = 0.6
+	credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# Tester money: tap this line 7 times for $1,000,000 (level and unlocks
+	# stay as they are).
+	credit.mouse_filter = Control.MOUSE_FILTER_STOP
+	credit.gui_input.connect(func(e: InputEvent) -> void:
+		if (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed):
+			_ver_taps += 1
+			if _ver_taps >= 7:
+				_ver_taps = 0
+				save.cash += 1000000
+				save.save_to_disk()
+				refresh_top()
+				toast("+$1,000,000 TEST MONEY"))
+	panel.add_child(credit)
 	s.add_child(_scroller(panel))
 	return s
 

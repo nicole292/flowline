@@ -15,11 +15,14 @@ var brake_decel := 13.0     ## m/s²
 var lat_max := 8.0          ## m/s sideways at full lock
 var steer_response := 10.0  ## 1/s, how fast lateral velocity follows input
 var lat_grip := 30.0        ## m/s², max change of lateral velocity
-var min_speed := 11.0       ## the car never fully stops on the highway
+var min_speed := 0.0        ## braking brings the car to a full stop (traffic behind queues up)
 var power_speed := 26.0     ## m/s where full acceleration starts to fall off
 ## Nitro 0..1: lifts the speed cap by NITRO_TOP and adds a hard shove.
 var boost := 0.0
 const NITRO_TOP := 0.22
+## Turbo gas 0..1 (a bought can): a much harder shove and a higher cap than nitro.
+var turbo := 0.0
+const TURBO_TOP := 0.45
 
 var speed := 20.0
 var x := 0.0
@@ -43,14 +46,16 @@ func configure(stats: Dictionary) -> void:
 func step(dt: float, throttle: float, brake: float, steer: float) -> void:
 	var prev_speed := speed
 	var a: float
-	var cap := top_speed * (1.0 + NITRO_TOP * boost)
+	var cap := top_speed * (1.0 + NITRO_TOP * boost + TURBO_TOP * turbo)
 	if brake > 0.0:
-		a = -brake_decel * brake
+		# Real brakes: full force down to walking pace, then a firm final squeeze to a stop.
+		a = -brake_decel * brake * (1.0 if speed > 3.0 else 0.6)
 	else:
 		var r := minf(speed / cap, 1.0)
 		var drive := accel * minf(1.0, power_speed / maxf(speed, 1.0)) * (1.0 - r * r) * throttle
 		# Nitro shove: strong until just below the raised cap, then eases off.
 		drive += 12.0 * boost * clampf((cap - speed) / (cap * 0.08), 0.0, 1.0)
+		drive += 24.0 * turbo * clampf((cap - speed) / (cap * 0.08), 0.0, 1.0)
 		var drag := (0.6 + 0.0003 * speed * speed) * (1.0 - throttle)
 		a = drive - drag
 	if speed > cap:   # nitro ran out: ease back down to the normal top speed
@@ -62,7 +67,8 @@ func step(dt: float, throttle: float, brake: float, steer: float) -> void:
 	# Input reaches the wheels in ~0.03 s: just enough to take the edge off a
 	# digital tap, short enough that a turn feels immediate.
 	steer_input = move_toward(steer_input, clampf(steer, -1.0, 1.0), dt * 30.0)
-	var speed_factor := clampf(speed / 24.0, 0.35, 1.0)
+	# A stopped car can't move sideways: steering fades out below ~15 km/h.
+	var speed_factor := clampf(speed / 24.0, 0.35, 1.0) * clampf(speed / 4.0, 0.0, 1.0)
 	var target := steer_input * lat_max * TURN_SPEED * speed_factor
 	var dv := (target - lat_vel) * (1.0 - exp(-steer_response * TURN_SNAP * dt))
 	# Steering against the current drift bites harder, so flicking from one

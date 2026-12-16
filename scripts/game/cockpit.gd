@@ -41,9 +41,8 @@ var _wheel_angle := 0.0
 var _wheel_vel := 0.0
 const WHEEL_SMOOTH := 14.0   ## spring rate (1/s); higher = snappier
 ## Live instruments: needles on both dials and the gear/speed screen.
-var _needles: Array[Node3D] = []   # [rev counter, speedometer]
-var _screen_text: Label3D
-var _needle_v := [0.0, 0.0]
+var _needle_v := [0.0, 0.0]   # smoothed rev and speed for the dials
+var _marker := Color(1.0, 0.35, 0.12)   ## needle colour: the wheel's top marker (material "Caliper")
 ## Slow device (graphics lowered): the mirror refreshes every other frame.
 var low_cost := false
 ## Safe graphics: the wing mirror shows a slice of the rear-view picture
@@ -56,8 +55,9 @@ var _left_mirror_mat: StandardMaterial3D
 var _mirror_tick := 0
 
 
-## Rebuilds the rig for a car or a bike, painted like the vehicle.
-func build(is_bike: bool, paint: Material) -> void:
+## Rebuilds the rig for a car or a bike, painted like the vehicle. Each
+## player car has its own interior (cockpit_<id>.glb); others use cockpit_car.
+func build(is_bike: bool, paint: Material, id := "") -> void:
 	if _model:
 		_model.queue_free()
 	for a in _arms:
@@ -66,6 +66,9 @@ func build(is_bike: bool, paint: Material) -> void:
 	_wrists.clear()
 	bike = is_bike
 	var path := "res://assets/vehicles/cockpit_%s.glb" % ("bike" if bike else "car")
+	var own := "res://assets/vehicles/cockpit_%s.glb" % id
+	if not bike and id != "" and ResourceLoader.exists(own):
+		path = own
 	_model = (load(path) as PackedScene).instantiate()
 	add_child(_model)
 	# A rider's eye sits low behind the screen: lift the bars into view.
@@ -96,6 +99,7 @@ func build(is_bike: bool, paint: Material) -> void:
 		_arms.append(arm)
 	if not bike:
 		_add_cabin_shade()
+	_add_fill()
 	for a in _arms:
 		a.layers = LAYER
 	_build_mirrors()
@@ -124,7 +128,7 @@ func _build_mirrors() -> void:
 		_mirror_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(_mirror_vp)
 		_mirror_cam = Camera3D.new()
-		_mirror_cam.cull_mask = 1   # the world only, not this cabin
+		_mirror_cam.cull_mask = 1 | CarVisual.TRAFFIC_LAYER   # the world and the traffic, not this cabin
 		_mirror_cam.fov = 20.0
 		_mirror_cam.near = 0.5
 		_mirror_cam.far = 200.0   # in a mirror this small, beyond 200 m is a few pixels
@@ -132,6 +136,7 @@ func _build_mirrors() -> void:
 		_mirror_mat = StandardMaterial3D.new()
 		_mirror_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_mirror_mat.albedo_texture = _mirror_vp.get_texture()
+		_mirror_mat.cull_mode = BaseMaterial3D.CULL_DISABLED   # rounded glass is wound away from the eye
 	var boxes: Array[AABB] = []
 	var wings: Array[AABB] = []   # car wing mirrors (material "SideMirror")
 	for mi in _model.find_children("*", "MeshInstance3D", true, false):
@@ -175,14 +180,14 @@ func _build_mirrors() -> void:
 		_side_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(_side_vp)
 		_side_cam = Camera3D.new()
-		_side_cam.cull_mask = 1
+		_side_cam.cull_mask = 1 | CarVisual.TRAFFIC_LAYER
 		_side_cam.fov = 26.0
 		_side_cam.near = 0.5
 		_side_cam.far = 200.0
 		_side_vp.add_child(_side_cam)
 	for box in wings:
 		var q := MeshInstance3D.new()
-		q.mesh = _oval_mesh(0.245, box.size.y * 0.97)
+		q.mesh = _oval_mesh(0.258, box.size.y * 0.97)
 		var mat: StandardMaterial3D = _mirror_mat.duplicate()
 		var left := box.get_center().x < 0.37
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED   # the oval is seen from its winding's back
@@ -213,9 +218,10 @@ func _build_mirrors() -> void:
 		_mirrors.append(q)
 	for box in boxes:
 		var q := MeshInstance3D.new()
-		var qm := QuadMesh.new()
-		qm.size = Vector2(box.size.x, box.size.y)
-		q.mesh = qm
+		if bike:
+			q.mesh = _quad_mesh(box.size.x, box.size.y)
+		else:
+			q.mesh = _oval_mesh(box.size.x, box.size.y, 5.0)
 		var mat := _mirror_mat
 		if bike:  # each bike mirror shows its own half of the view
 			mat = _mirror_mat.duplicate()
@@ -236,67 +242,105 @@ func _build_mirrors() -> void:
 
 ## Needles (rev counter, speedometer) and the small screen's text, placed at
 ## the Dial_L / Dial_R / Cluster_C empties of the car cockpit model.
+## Digital screens: the instrument display behind the wheel and the
+## infotainment map (shaders/cockpit_cluster / cockpit_nav), placed at the
+## Cluster_C / Nav_C empties the Blender build leaves on each blank screen
+## (the empty's x / y scale = the screen's width / height). Numbers on the
+## cluster are Label3Ds: speed in the left dial, gear in the right.
+var _cluster_mat: ShaderMaterial
+var _nav_mat: ShaderMaterial
+var _speed_label: Label3D
+var _unit_label: Label3D
+var _gear_label: Label3D
+var _dist := 0.0
 func _build_instruments() -> void:
-	_needles.clear()
-	_screen_text = null
+	_cluster_mat = null
+	_nav_mat = null
+	_speed_label = null
 	if bike:
 		return
-	# The dials lean back 20 degrees: their face points up a little, at the driver.
+	# The screens lean back 20 degrees: their face points up a little, at the driver.
 	var n := Vector3(0, sin(deg_to_rad(20.0)), cos(deg_to_rad(20.0)))
 	var up := Vector3(0, cos(deg_to_rad(20.0)), -sin(deg_to_rad(20.0)))
 	var face := Basis(up.cross(n), up, n)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.35, 0.12)
-	for dial in ["Dial_L", "Dial_R"]:
-		var e: Node3D = _model.find_child(dial, true, false)
-		if e == null:
-			continue
-		var pivot := Node3D.new()
-		_model.add_child(pivot)
-		pivot.transform = Transform3D(face, _to_cockpit(e).origin - _model.position)
-		var needle := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.005, 0.068, 0.002)
-		needle.mesh = bm
-		needle.material_override = mat
-		needle.position = Vector3(0, 0.026, 0.003)
-		needle.layers = LAYER
-		needle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		pivot.add_child(needle)
-		_needles.append(pivot)
+	var accent := _marker.lightened(0.1)
 	var c: Node3D = _model.find_child("Cluster_C", true, false)
 	if c:
-		_screen_text = Label3D.new()
-		_screen_text.font = UiTheme.BOLD
-		_screen_text.font_size = 48
-		_screen_text.pixel_size = 0.0004
-		_screen_text.modulate = Color(0.75, 0.92, 1.0)
-		_screen_text.outline_size = 0
-		_screen_text.shaded = false
-		_screen_text.layers = LAYER
-		_screen_text.transform = Transform3D(face, _to_cockpit(c).origin - _model.position + n * 0.004)
-		_model.add_child(_screen_text)
+		var sz := Vector2(absf(c.scale.x), absf(c.scale.y))
+		if sz.x < 0.05:   # an old cockpit without sizes
+			sz = Vector2(0.556, 0.176)
+		_cluster_mat = ShaderMaterial.new()
+		_cluster_mat.shader = preload("res://shaders/cockpit_cluster.gdshader")
+		_cluster_mat.set_shader_parameter("aspect", sz.x / sz.y)
+		_cluster_mat.set_shader_parameter("accent", accent)
+		var at := _to_cockpit(c).origin - _model.position
+		_screen_quad(sz, Transform3D(face, at), _cluster_mat)
+		# dial centres, as in the shader (u along the width in heights, v down)
+		var asp := sz.x / sz.y
+		var to_local := func(u: float, v: float) -> Vector3:
+			return Transform3D(face, at) * Vector3((u / asp - 0.5) * sz.x, (0.5 - v) * sz.y, 0.002)
+		_speed_label = _screen_label(int(sz.y * 1400.0), Color(0.95, 0.97, 1.0))
+		_speed_label.position = to_local.call(0.5 + 0.05 * asp, 0.5)
+		_unit_label = _screen_label(int(sz.y * 420.0), Color(0.6, 0.65, 0.72))
+		_unit_label.position = to_local.call(0.5 + 0.05 * asp, 0.72)
+		_gear_label = _screen_label(int(sz.y * 1500.0), accent.lightened(0.3))
+		_gear_label.position = to_local.call(asp - 0.5 - 0.05 * asp, 0.52)
+		for l in [_speed_label, _unit_label, _gear_label]:
+			l.basis = face
+	var nv: Node3D = _model.find_child("Nav_C", true, false)
+	if nv:
+		var ns := Vector2(absf(nv.scale.x), absf(nv.scale.y))
+		_nav_mat = ShaderMaterial.new()
+		_nav_mat.shader = preload("res://shaders/cockpit_nav.gdshader")
+		_nav_mat.set_shader_parameter("aspect", ns.x / ns.y)
+		_nav_mat.set_shader_parameter("accent", accent)
+		_screen_quad(ns, Transform3D(face, _to_cockpit(nv).origin - _model.position), _nav_mat)
+
+
+func _screen_quad(size: Vector2, xf: Transform3D, mat: Material) -> void:
+	var q := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = size
+	q.mesh = qm
+	q.material_override = mat
+	q.transform = xf
+	q.layers = LAYER
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_model.add_child(q)
+
+
+func _screen_label(px: int, col: Color) -> Label3D:
+	var l := Label3D.new()
+	l.font = UiTheme.BOLD
+	l.font_size = maxi(px, 8)
+	l.pixel_size = 0.0001
+	l.modulate = col
+	l.outline_size = 0
+	l.shaded = false
+	l.double_sided = false
+	l.layers = LAYER
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_model.add_child(l)
+	return l
 
 
 func _update_instruments(dt: float, speed_frac: float, rpm: float, gear: int, speed_text: String) -> void:
-	if _needles.size() < 2:
+	if _cluster_mat == null:
 		return
-	# 0 points down-left (+135 deg), full scale down-right (-135 deg); needles
-	# follow with a short lag like real gauges.
-	for i in 2:
-		var want: float = clampf(rpm if i == 0 else speed_frac, 0.0, 1.0)
-		_needle_v[i] = lerpf(_needle_v[i], want, 1.0 - exp(-12.0 * dt))
-		_needles[i].transform.basis = _needle_face() * Basis(Vector3.BACK, deg_to_rad(lerpf(135.0, -135.0, _needle_v[i])))
-	if _screen_text:
-		_screen_text.text = "%d
-%s" % [gear, speed_text]
-
-
-func _needle_face() -> Basis:
-	var n := Vector3(0, sin(deg_to_rad(20.0)), cos(deg_to_rad(20.0)))
-	var up := Vector3(0, cos(deg_to_rad(20.0)), -sin(deg_to_rad(20.0)))
-	return Basis(up.cross(n), up, n)
+	# dials follow with a short lag, like real gauges
+	_needle_v[0] = lerpf(_needle_v[0], clampf(rpm, 0.0, 1.0), 1.0 - exp(-12.0 * dt))
+	_needle_v[1] = lerpf(_needle_v[1], clampf(speed_frac, 0.0, 1.0), 1.0 - exp(-12.0 * dt))
+	_dist += speed_frac * 80.0 * dt
+	_cluster_mat.set_shader_parameter("rpm", _needle_v[0])
+	_cluster_mat.set_shader_parameter("speed_frac", _needle_v[1])
+	_cluster_mat.set_shader_parameter("dist", _dist)
+	if _nav_mat:
+		_nav_mat.set_shader_parameter("dist", _dist)
+	var parts := speed_text.split(" ")
+	_speed_label.text = parts[0] if parts.size() > 0 else ""
+	_unit_label.text = parts[1] if parts.size() > 1 else ""
+	_gear_label.text = str(gear)
 
 
 func _set_left_mirror_source() -> void:
@@ -319,6 +363,35 @@ func _to_cockpit(n: Node3D) -> Transform3D:
 		xf = (cur as Node3D).transform * xf
 		cur = cur.get_parent()
 	return xf
+
+
+## Soft light through the windscreen onto the dashboard, wheel and hands
+## only (cockpit layer, no shadows): the roof shades the cabin from the sun,
+## and without it the interior was a black hole. Dimmer and tinted at night.
+var _fill: OmniLight3D
+var _night := false
+func _add_fill() -> void:
+	if _fill == null:
+		_fill = OmniLight3D.new()
+		_fill.shadow_enabled = false
+		_fill.light_cull_mask = 1 << (LAYER - 1)
+		_fill.omni_range = 3.0
+		_fill.omni_attenuation = 0.8
+		_fill.light_specular = 0.35
+		add_child(_fill)
+	_fill.position = Vector3(0.35, -0.12, 0.25)   # over the driver's chest, facing the dash
+	_apply_fill()
+
+
+func set_night(on: bool) -> void:
+	_night = on
+	_apply_fill()
+
+
+func _apply_fill() -> void:
+	if _fill:
+		_fill.light_energy = 0.45 if _night else 1.6
+		_fill.light_color = Color(0.55, 0.6, 0.9) if _night else Color(1.0, 0.97, 0.92)
 
 
 ## The rest of the cabin is never seen, but its roof and doors still keep
@@ -351,37 +424,42 @@ func _paint(n: Node, paint: Material) -> void:
 			elif src and src.resource_name == "Skin":
 				mi.set_surface_override_material(i, _skin)
 			elif src and _grain_mats().has(src.resource_name):
-				mi.set_surface_override_material(i, _grain_mats()[src.resource_name])
+				mi.set_surface_override_material(i, _grain_mat(src))
+			elif src and src.resource_name == "Alu" and src is BaseMaterial3D \
+					and (src as BaseMaterial3D).albedo_color.srgb_to_linear().get_luminance() < 0.06:
+				mi.set_surface_override_material(i, _carbon())   # dark trim: real carbon weave
+			elif src and src.resource_name == "Caliper" and src is BaseMaterial3D:
+				_marker = (src as BaseMaterial3D).albedo_color
 	for c in n.get_children():
 		_paint(c, paint)
 
 
-## Interior surfaces with a fine grain (soft-touch dash, leather, cloth
-## roof) instead of flat grey plastic. One small noise normal map, mapped
-## in world-free triplanar so the Blender meshes need no UVs.
+## Interior surfaces with real material grain instead of flat grey plastic:
+## leather (dash, seats, wheel) and a fabric roof lining use photo-scanned
+## normal and roughness maps (ambientCG Leather026 / Fabric061, CC0); the
+## colour stays each car's own. Mapped triplanar, so the Blender meshes
+## need no UVs.
 static var _grain: Dictionary = {}
 static func _grain_mats() -> Dictionary:
 	if not _grain.is_empty():
 		return _grain
-	var noise := FastNoiseLite.new()
-	noise.noise_type = FastNoiseLite.TYPE_CELLULAR
-	noise.frequency = 0.09
-	var tex := NoiseTexture2D.new()
-	tex.width = 128
-	tex.height = 128
-	tex.seamless = true
-	tex.as_normal_map = true
-	tex.bump_strength = 3.0
-	tex.noise = noise
-	for spec in [["Dash", Color(0.045, 0.045, 0.05), 0.68, 0.35, 9.0],
-			["Leather", Color(0.06, 0.042, 0.034), 0.5, 0.55, 14.0],
-			["Headliner", Color(0.11, 0.105, 0.1), 0.95, 0.25, 22.0]]:
+	var leather_n: Texture2D = load("res://assets/vehicles/interior/leather_normal.jpg")
+	var leather_r: Texture2D = load("res://assets/vehicles/interior/leather_rough.jpg")
+	var fabric_n: Texture2D = load("res://assets/vehicles/interior/fabric_normal.jpg")
+	for spec in [["Dash", Color(0.045, 0.045, 0.05), 0.75, 0.6, 5.0],
+			["Leather", Color(0.06, 0.042, 0.034), 0.6, 0.9, 7.0],
+			["Cognac", Color(0.30, 0.12, 0.045), 0.6, 0.9, 7.0],
+			["Headliner", Color(0.26, 0.25, 0.235), 1.0, 0.8, 9.0]]:
 		var m := StandardMaterial3D.new()
 		m.resource_name = spec[0]
 		m.albedo_color = spec[1]
 		m.roughness = spec[2]
 		m.normal_enabled = true
-		m.normal_texture = tex
+		var cloth: bool = spec[0] == "Headliner"
+		m.normal_texture = fabric_n if cloth else leather_n
+		if not cloth:
+			m.roughness_texture = leather_r
+			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 		m.normal_scale = spec[3]
 		m.uv1_triplanar = true
 		m.uv1_world_triplanar = false
@@ -389,6 +467,69 @@ static func _grain_mats() -> Dictionary:
 		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		_grain[spec[0]] = m
 	return _grain
+
+
+## The grained material in this car's own colour (the Blender material's
+## colour is the value to show; glTF import turned it to sRGB, so undo that).
+static var _grain_tinted: Dictionary = {}
+static func _grain_mat(src: Material) -> StandardMaterial3D:
+	var base: StandardMaterial3D = _grain_mats()[src.resource_name]
+	if not src is BaseMaterial3D:
+		return base
+	var c := (src as BaseMaterial3D).albedo_color.srgb_to_linear()
+	# Lifted: the Blender values are true-to-life near-blacks, which read as
+	# a black hole on a phone screen. Game interiors show their materials.
+	# The roof lining goes dark (anthracite, as in sports cars): a light grey
+	# one framed the view like a box lid.
+	var lift := 0.4 if src.resource_name == "Headliner" else 2.2
+	c = Color(minf(c.r * lift, 0.8), minf(c.g * lift, 0.8), minf(c.b * lift, 0.8))
+	var key := "%s %s" % [src.resource_name, c.to_html(false)]
+	if not _grain_tinted.has(key):
+		var m: StandardMaterial3D = base.duplicate()
+		m.albedo_color = c
+		_grain_tinted[key] = m
+	return _grain_tinted[key]
+
+
+## Carbon fibre: a 2x2 twill of glossy tows under clear lacquer, as on
+## sports-car trim. A tiny generated texture, mapped triplanar (no UVs).
+static var _carbon_mat: StandardMaterial3D
+static func _carbon() -> StandardMaterial3D:
+	if _carbon_mat:
+		return _carbon_mat
+	var n := 64
+	var tow := 8
+	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
+	var nrm := Image.create(n, n, false, Image.FORMAT_RGB8)
+	for y in n:
+		for x in n:
+			var u := x / tow
+			var v := y / tow
+			var across_x := posmod(u + v, 4) < 2   # this tow runs along x
+			var t := float((y if across_x else x) % tow) / tow   # 0..1 across the tow
+			var bulge := sin(t * PI)
+			var b := 0.05 + 0.12 * bulge + (0.04 if across_x else 0.0)
+			img.set_pixel(x, y, Color(b, b, b * 1.08))
+			var d := cos(t * PI) * 0.45
+			var nv := Vector3(0.0 if across_x else d, d if across_x else 0.0, 1.0).normalized()
+			nrm.set_pixel(x, y, Color(nv.x * 0.5 + 0.5, nv.y * 0.5 + 0.5, nv.z * 0.5 + 0.5))
+	img.generate_mipmaps()
+	nrm.generate_mipmaps()
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.normal_enabled = true
+	m.normal_texture = ImageTexture.create_from_image(nrm)
+	m.normal_scale = 0.6
+	m.metallic = 0.35
+	m.roughness = 0.22
+	m.clearcoat_enabled = true
+	m.clearcoat = 1.0
+	m.clearcoat_roughness = 0.05
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3.ONE * 28.0
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_carbon_mat = m
+	return m
 
 
 static var _glass_back_mat: StandardMaterial3D
@@ -401,12 +542,24 @@ static func _glass_back() -> StandardMaterial3D:
 
 
 ## An oval with UVs 0..1 across its box (the live mirror picture's shape).
-static func _oval_mesh(w: float, h: float) -> ArrayMesh:
+static func _quad_mesh(w: float, h: float) -> QuadMesh:
+	var qm := QuadMesh.new()
+	qm.size = Vector2(w, h)
+	return qm
+
+
+## Mirror glass: a rounded rectangle (superellipse of exponent e; 2 = oval),
+## the shape of modern mirror glass.
+static func _oval_mesh(w: float, h: float, e := 4.5) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var n := 40
+	var n := 48
+	var ring: Array[Vector2] = []
+	for k in n + 1:
+		var a := TAU * k / n
+		ring.append(Vector2(signf(cos(a)) * pow(absf(cos(a)), 2.0 / e), signf(sin(a)) * pow(absf(sin(a)), 2.0 / e)))
 	for k in n:
-		for p in [Vector2.ZERO, Vector2.from_angle(TAU * k / n), Vector2.from_angle(TAU * (k + 1) / n)]:
+		for p in [Vector2.ZERO, ring[k], ring[k + 1]]:
 			st.set_normal(Vector3.BACK)
 			st.set_uv(Vector2(0.5 + p.x * 0.5, 0.5 - p.y * 0.5))
 			st.add_vertex(Vector3(p.x * w * 0.5, p.y * h * 0.5, 0.0))

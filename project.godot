@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="FLOWLINE"
-config/version="47"
+config/version="66"
 config/quit_on_go_back=false
 config/description="Endless highway traffic racer"
 run/main_scene="res://scenes/main.tscn"
@@ -23,6 +23,7 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=4
 window/vsync/vsync_mode=1
+window/ios/allow_high_refresh_rate=false
 
 [editor_plugins]
 
@@ -79,4 +80,8 @@ car_env_yaw={
 car_env_energy={
 "type": "float",
 "value": 0.0
+}
+car_street={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
 }

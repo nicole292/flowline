@@ -10,8 +10,7 @@ signal menu_pressed
 signal end_pressed
 signal pause_pressed
 signal camera_pressed
-## The NITRO button was tapped.
-signal nitro_pressed
+signal turbo_pressed
 signal resume_pressed
 signal restart_pressed
 ## Pause menu text-size buttons: -1 smaller, +1 larger.
@@ -22,6 +21,8 @@ const FLOW_COL := Color(1.0, 0.42, 0.14)
 const PANEL_BG := Color(0.05, 0.055, 0.065, 0.86)
 const BOLD := preload("res://assets/fonts/BarlowSemiCondensed-Bold.ttf")
 const MEDIUM := preload("res://assets/fonts/BarlowSemiCondensed-Medium.ttf")
+const GAS_CAN := preload("res://assets/ui/gas_can.png")
+const GAS_CAN_GREY := preload("res://assets/ui/gas_can_grey.png")
 
 const WHEEL_LOCK := deg_to_rad(90.0)  ## wheel rotation for full steering lock
 
@@ -30,17 +31,32 @@ var steer_axis := 0.0
 var brake_held := false
 var gas_held := false
 var horn_held := false
-## Nitro charge 0..1 and whether a boost is burning (drawn on the button).
-var nitro_charge := 0.0:
+## Turbo gas cans left (-1: no button) and whether one is burning. With no
+## cans the button shows the price and a tap buys one (if there's the cash).
+var turbo_cans := -1:
 	set(v):
-		if absf(v - nitro_charge) > 0.004 or (v >= 1.0) != (nitro_charge >= 1.0):
-			nitro_charge = v
+		if v != turbo_cans:
+			turbo_cans = v
 			if _controls:
 				_controls.queue_redraw()
-var nitro_active := false:
+var turbo_active := false:
 	set(v):
-		if v != nitro_active:
-			nitro_active = v
+		if v != turbo_active:
+			turbo_active = v
+			if _controls:
+				_controls.queue_redraw()
+var turbo_price := 1500
+## While burning: the share of the boost still left, 1 -> 0 (the countdown).
+var turbo_left := 0.0:
+	set(v):
+		if absf(v - turbo_left) > 0.004 or (v == 0.0) != (turbo_left == 0.0):
+			turbo_left = v
+			if _controls:
+				_controls.queue_redraw()
+var turbo_can_buy := true:
+	set(v):
+		if v != turbo_can_buy:
+			turbo_can_buy = v
 			if _controls:
 				_controls.queue_redraw()
 var mph := false
@@ -58,6 +74,7 @@ var _dist: Label
 var _gauge: Control
 var _gauge_speed := 0.0     ## m/s
 var _gear := 1
+var _rpm := -1.0         ## engine revs 0..1 for the rev bar (-1: none)
 var _flow_bar: Control
 var _damage_bar: Control
 var _damage := 0.0
@@ -133,6 +150,38 @@ func _button(text: String, primary := false) -> Button:
 	return b
 
 
+## The in-race look: dark see-through glass with a thin white rim.
+func _round_glass(b: Button) -> void:
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.set_corner_radius_all(32)
+		sb.bg_color = Color(1, 1, 1, 0.22) if state == "pressed" else Color(0.03, 0.035, 0.045, 0.34)
+		sb.border_color = Color(1, 1, 1, 0.55)
+		sb.set_border_width_all(2)
+		if state == "focus":
+			sb.bg_color = Color(0, 0, 0, 0)
+			sb.border_color = Color(0, 0, 0, 0)
+		sb.anti_aliasing = true
+		b.add_theme_stylebox_override(state, sb)
+	b.add_theme_font_size_override("font_size", 24)
+
+
+## A control drawn as glass: dark and see-through, brighter while held.
+func _glass(rect: Rect2, corner: float, on: bool) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.set_corner_radius_all(int(corner))
+	sb.bg_color = Color(1, 1, 1, 0.2) if on else Color(0.03, 0.035, 0.045, 0.3)
+	sb.border_color = Color(1, 1, 1, 0.9 if on else 0.55)
+	sb.set_border_width_all(maxi(2, int(2.0 * _k())))
+	sb.anti_aliasing = true
+	_controls.draw_style_box(sb, rect)
+
+
+func _glass_circle(c: Vector2, rad: float, on: bool) -> void:
+	_controls.draw_circle(c, rad, Color(1, 1, 1, 0.2) if on else Color(0.03, 0.035, 0.045, 0.3))
+	_controls.draw_arc(c, rad, 0.0, TAU, 48, Color(1, 1, 1, 0.9 if on else 0.55), maxf(2.0, 2.0 * _k()), true)
+
+
 func _panel() -> PanelContainer:
 	var p := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -168,10 +217,12 @@ func _build() -> void:
 	_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_controls.draw.connect(_draw_controls)
 	_pause_btn = _button("II")
+	_round_glass(_pause_btn)
 	_pause_btn.custom_minimum_size = Vector2(64, 64)
 	_pause_btn.pressed.connect(func(): pause_pressed.emit())
 	_pause_btn.focus_mode = Control.FOCUS_NONE
 	_cam_btn = _button("")
+	_round_glass(_cam_btn)
 	_cam_btn.custom_minimum_size = Vector2(64, 64)
 	_cam_btn.pressed.connect(func(): camera_pressed.emit())
 	_cam_btn.focus_mode = Control.FOCUS_NONE
@@ -289,9 +340,9 @@ func _layout() -> void:
 	_cam_btn.position = Vector2(s.end.x - 64 - 76, s.position.y)
 	_flow_bar.size = Vector2(minf(420, s.size.x * 0.34), 46)
 	_flow_bar.position = Vector2(vp.x * 0.5 - _flow_bar.size.x * 0.5, s.position.y + 4)
-	var gr := _gauge_radius()
-	_gauge.size = Vector2(gr * 2.0, gr * 2.0)
-	_gauge.position = _gauge_center() - Vector2(gr, gr)
+	var gr := _gauge_rect()
+	_gauge.size = gr.size
+	_gauge.position = gr.position
 	_gauge.queue_redraw()
 	_popup_root.size = vp
 	_controls.size = vp
@@ -346,19 +397,30 @@ func _arrow_rects() -> Dictionary:
 	return {"left": left, "right": right}
 
 
-## NITRO: a round button left of the speedometer, in reach of the right thumb.
-func _nitro_center() -> Vector2:
-	var gc := _gauge_center()
-	var c := Vector2(gc.x - _gauge_radius() - 50.0 * _k(), gc.y + _gauge_radius() * 0.45)
-	if steer_mode == "tilt":
-		# GYRO: the whole lower right is the gas pedal; sit above it, so a
-		# thumb going for the gas never fires the nitro instead.
-		c.y = minf(c.y, get_viewport_rect().size.y * 0.45 - _nitro_radius() * 1.4)
-	return c
+## TURBO GAS, in the pedals' own style (playtest: "I like the pedal idea
+## but not 3 pedals"): with a gas pedal on screen it is a short BOOST pad
+## right on top of the gas pedal, one pedal unit with two pads; when the gas
+## is automatic it takes the gas pedal's place. Never a third pedal.
+## The fuel can (assets/ui/gas_can.png) with its price or the cans left.
+func _turbo_radius() -> float:   # touch reach round the pad's centre
+	var r := _turbo_rect()
+	return minf(r.size.x, r.size.y) * 0.5
 
 
-func _nitro_radius() -> float:
-	return 40.0 * _k()
+func _turbo_rect() -> Rect2:
+	var k := _k()
+	var r := _pedal_rects()
+	var gas: Rect2 = r["gas"]
+	if not auto_gas:   # a pad on top of the gas pedal
+		return Rect2(gas.position.x, gas.position.y - 74.0 * k, gas.size.x, 64.0 * k)
+	if steer_mode == "tilt":   # gas is automatic: the boost pedal stands where the gas pedal was
+		return gas
+	var b: Rect2 = r["brake"]
+	return Rect2(b.position.x - 92.0 * k, _safe.end.y - 150.0 * k, 82.0 * k, 150.0 * k)
+
+
+func _turbo_center() -> Vector2:
+	return _turbo_rect().get_center()
 
 
 func _horn_center() -> Vector2:
@@ -400,14 +462,18 @@ func _pedal_rects() -> Dictionary:
 	return {"gas": gas, "brake": brake}
 
 
+## The round speedometer above the pedals (the square it is drawn in).
 func _gauge_radius() -> float:
 	return 84.0 * _k()
 
 
-func _gauge_center() -> Vector2:
+func _gauge_rect() -> Rect2:
 	var r := _gauge_radius()
 	var top := minf(_pedal_rects()["gas"].position.y, _pedal_rects()["brake"].position.y)
-	return Vector2(_safe.end.x - r - 4.0 * _k(), top - r - 34.0 * _k())
+	if turbo_cans >= 0:
+		top = minf(top, _turbo_rect().position.y + 12.0 * _k())
+	var c := Vector2(_safe.end.x - r - 4.0 * _k(), top - r - 34.0 * _k())
+	return Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0)
 
 
 ## Which pedal a touch lands on. The zones are generous: a thumb near a
@@ -479,8 +545,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _press(index: int, p: Vector2) -> void:
-	if p.distance_to(_nitro_center()) < _nitro_radius() * 1.25:
-		nitro_pressed.emit()
+	if turbo_cans >= 0 and _turbo_rect().grow(6.0 * _k()).has_point(p):
+		turbo_pressed.emit()
 		return
 	var hit := _wheel_hit(p)
 	if hit == "horn" and _horn_touch == -1:
@@ -565,30 +631,73 @@ func _draw_controls() -> void:
 	elif steer_mode == "buttons":
 		_draw_arrows()
 	var r := _pedal_rects()
-	if not auto_gas:
-		_draw_pedal(r["gas"], gas_held, "GAS", 7)
+	if not auto_gas:   # with the boost pad on top, the pad's label says it all
+		_draw_pedal(r["gas"], gas_held, "" if turbo_cans >= 0 else "GAS", 7)
 	_draw_pedal(r["brake"], brake_held, "BRAKE", 4)
-	_draw_nitro()
+	_draw_turbo()
 
 
-func _draw_nitro() -> void:
+func _draw_turbo() -> void:
+	if turbo_cans < 0:
+		return
 	var ci := _controls
-	var c := _nitro_center()
-	var rad := _nitro_radius()
-	var full := nitro_charge >= 1.0
-	var blue := Color(0.3, 0.7, 1.0)
-	ci.draw_circle(c, rad, Color(0.04, 0.08, 0.16, 0.75 if (full or nitro_active) else 0.45))
-	ci.draw_arc(c, rad, 0.0, TAU, 40, Color(1, 1, 1, 0.18), 3.0 * _k(), true)
-	if nitro_charge > 0.0:
-		ci.draw_arc(c, rad, -PI * 0.5, -PI * 0.5 + TAU * nitro_charge, 48,
-				Color(blue, 1.0 if full else 0.75), 5.0 * _k(), true)
-	if full and not nitro_active:
-		ci.draw_arc(c, rad + 5.0 * _k(), 0.0, TAU, 40, Color(blue, 0.35), 4.0 * _k(), true)
-	var fs := int(20 * _k())
-	var txt := "NITRO"
-	var ts := BOLD.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-	var col := Color(0.75, 0.9, 1.0) if (full or nitro_active) else Color(1, 1, 1, 0.55)
-	ci.draw_string(BOLD, c + Vector2(-ts.x * 0.5, fs * 0.36), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	var k := _k()
+	var r := _turbo_rect()
+	var tall := r.size.y > 100.0 * k   # a full pedal (automatic gas) or the pad on the gas pedal
+	var ready := turbo_cans > 0 or turbo_can_buy or turbo_active
+	var accent := Color(1.0, 0.5, 0.15)
+	var corner := 16.0 * k
+	_glass(r, corner, turbo_active)
+	if turbo_active:   # the boost left, filling the pad from the bottom, orange
+		var f := r.grow(-3.0 * k)
+		var h := f.size.y * clampf(turbo_left, 0.0, 1.0)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1.0, 0.45, 0.1, 0.45)
+		sb.set_corner_radius_all(int(corner - 3.0 * k))
+		ci.draw_style_box(sb, Rect2(f.position.x, f.end.y - h, f.size.x, h))
+	# orange edge when it can be used, like a lit switch
+	var edge := StyleBoxFlat.new()
+	edge.draw_center = false
+	edge.set_corner_radius_all(int(corner))
+	edge.set_border_width_all(maxi(2, int(2.5 * k)))
+	edge.border_color = accent if ready else Color(1, 1, 1, 0.25)
+	ci.draw_style_box(edge, r)
+	# grip lines on the lower part of a full pedal, like the brake
+	var cs := Vector2(28.0, 32.2) * k
+	var can_y := r.position.y + 7.0 * k
+	if tall:
+		cs = Vector2(36.0, 41.4) * k
+		can_y = r.position.y + 16.0 * k
+		var inner := Rect2(r.position.x + r.size.x * 0.22, r.position.y + r.size.y * 0.58,
+				r.size.x * 0.56, r.size.y * 0.3)
+		for n in 3:
+			var y := inner.position.y + inner.size.y * (n + 0.5) / 3.0
+			ci.draw_line(Vector2(inner.position.x, y), Vector2(inner.end.x, y), Color(1, 1, 1, 0.28), maxf(2.0, 2.0 * k), true)
+	ci.draw_texture_rect(GAS_CAN if ready else GAS_CAN_GREY,
+			Rect2(Vector2(r.get_center().x - cs.x * 0.5, can_y), cs), false)
+	# under the can: the cans left, the price (green if affordable), or BOOST while it burns
+	var n: String
+	var ncol := Color.WHITE
+	if turbo_active:
+		n = "BOOST"
+		ncol = accent
+	elif turbo_cans > 0:
+		n = "x%d" % turbo_cans
+	else:
+		n = "$" + UiTheme.money(turbo_price)
+		ncol = Color(0.5, 1.0, 0.6) if turbo_can_buy else Color(1.0, 0.48, 0.42)
+	var fs := int(13 * k)
+	var ts := BOLD.get_string_size(n, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	ci.draw_string_outline(BOLD, Vector2(r.get_center().x - ts.x * 0.5, can_y + cs.y + 14.0 * k), n,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.5))
+	ci.draw_string(BOLD, Vector2(r.get_center().x - ts.x * 0.5, can_y + cs.y + 14.0 * k), n,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ncol)
+	# label over the pedal unit, like GAS / BRAKE
+	var lf := int(14 * k)
+	var lt := MEDIUM.get_string_size("BOOST", HORIZONTAL_ALIGNMENT_LEFT, -1, lf)
+	var at := Vector2(r.get_center().x - lt.x * 0.5, r.position.y - 8 * k)
+	ci.draw_string_outline(MEDIUM, at, "BOOST", HORIZONTAL_ALIGNMENT_LEFT, -1, lf, 4, Color(0, 0, 0, 0.4))
+	ci.draw_string(MEDIUM, at, "BOOST", HORIZONTAL_ALIGNMENT_LEFT, -1, lf, Color(1, 1, 1, 0.75))
 
 
 func _draw_wheel() -> void:
@@ -596,38 +705,32 @@ func _draw_wheel() -> void:
 	var r := _wheel_radius()
 	var held := _wheel_touch != -1
 	var ang := clampf(_wheel_angle + external_steer * WHEEL_LOCK, -WHEEL_LOCK, WHEEL_LOCK)
-	var a := 0.92 if held else 0.74
-	var rim_r := r * 0.86
-	var rim_w := r * 0.2
+	var line := Color(1, 1, 1, 0.9 if held else 0.6)
+	var fill := Color(1, 1, 1, 0.14) if held else Color(0.03, 0.035, 0.045, 0.3)
+	var w := maxf(2.0, 2.0 * _k())
+	var ro := r * 0.95      # rim, outer and inner edge
+	var ri := r * 0.74
 	ci.draw_set_transform(_wheel_center(), ang, Vector2.ONE)
-	ci.draw_circle(Vector2(0, 5), r * 0.98, Color(0, 0, 0, 0.16))
-	# Three spokes: a dark edge with a brushed-metal face.
+	# The rim as a glass ring, flat at the bottom like a sports wheel.
+	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, 0.0, TAU, 72, fill, ro - ri, true)
+	ci.draw_arc(Vector2.ZERO, ro, 0.0, TAU, 72, line, w, true)
+	ci.draw_arc(Vector2.ZERO, ri, 0.0, TAU, 72, line, w, true)
+	# Three spokes as outlined glass shapes.
 	for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.DOWN]:
 		var n := Vector2(-dir.y, dir.x)
-		var w0 := r * (0.17 if dir != Vector2.DOWN else 0.13)
-		var w1 := r * (0.10 if dir != Vector2.DOWN else 0.08)
-		ci.draw_colored_polygon(PackedVector2Array([dir * r * 0.2 + n * w0, dir * rim_r + n * w1,
-				dir * rim_r - n * w1, dir * r * 0.2 - n * w0]), Color(0.16, 0.17, 0.19, a))
-		ci.draw_colored_polygon(PackedVector2Array([dir * r * 0.24 + n * w0 * 0.7,
-				dir * (rim_r - rim_w * 0.45) + n * w1 * 0.55, dir * (rim_r - rim_w * 0.45) - n * w1 * 0.55,
-				dir * r * 0.24 - n * w0 * 0.7]), Color(0.58, 0.6, 0.64, a))
-	# Leather rim, thicker grips at nine and three, a highlight and a top marker.
-	ci.draw_arc(Vector2.ZERO, rim_r, 0.0, TAU, 72, Color(0.07, 0.07, 0.08, a), rim_w, true)
-	for g in [0.0, PI]:
-		ci.draw_arc(Vector2.ZERO, rim_r, g - 0.55, g + 0.55, 24, Color(0.14, 0.14, 0.155, a), rim_w * 1.18, true)
-	# Rounded leather: a darker outer edge, an inner shadow, and the stitched seam.
-	ci.draw_arc(Vector2.ZERO, rim_r + rim_w * 0.42, 0.0, TAU, 72, Color(0, 0, 0, 0.35 * a), rim_w * 0.16, true)
-	ci.draw_arc(Vector2.ZERO, rim_r - rim_w * 0.42, 0.0, TAU, 72, Color(0, 0, 0, 0.25 * a), rim_w * 0.16, true)
-	for i in 64:
-		var t := TAU * i / 64.0
-		ci.draw_arc(Vector2.ZERO, rim_r - rim_w * 0.18, t, t + TAU / 160.0, 2, Color(0.42, 0.42, 0.45, 0.8 * a), 1.2, true)
-	ci.draw_arc(Vector2.ZERO, rim_r + rim_w * 0.3, PI * 1.08, PI * 1.62, 24, Color(1, 1, 1, 0.18 * a), 2.0, true)
-	ci.draw_arc(Vector2.ZERO, rim_r, -PI * 0.5 - 0.085, -PI * 0.5 + 0.085, 6, Color(ACCENT, a), rim_w * 1.02, true)
+		var w0 := r * (0.16 if dir != Vector2.DOWN else 0.12)
+		var w1 := r * (0.11 if dir != Vector2.DOWN else 0.08)
+		var pts := PackedVector2Array([dir * r * 0.3 + n * w0, dir * ri + n * w1, dir * ri - n * w1, dir * r * 0.3 - n * w0])
+		ci.draw_colored_polygon(pts, fill)
+		ci.draw_line(pts[0], pts[1], line, w, true)
+		ci.draw_line(pts[2], pts[3], line, w, true)
+	# Top-centre marker, like the stripe on a real wheel.
+	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 6, Color(1, 1, 1, 0.85), ro - ri - w * 2.0, true)
 	# Hub = horn.
-	var hub := r * 0.27
-	ci.draw_circle(Vector2.ZERO, hub, Color(0.1, 0.1, 0.11, a))
-	ci.draw_arc(Vector2.ZERO, hub, 0.0, TAU, 40, Color(0.55, 0.57, 0.61, a), 2.0, true)
-	_draw_horn_icon(hub * 0.62, Color(ACCENT, 1.0) if horn_held else Color(1, 1, 1, 0.6))
+	var hub := r * 0.3
+	ci.draw_circle(Vector2.ZERO, hub, Color(1, 1, 1, 0.2) if horn_held else fill)
+	ci.draw_arc(Vector2.ZERO, hub, 0.0, TAU, 40, line, w, true)
+	_draw_horn_icon(hub * 0.6, Color(1, 1, 1, 0.95) if horn_held else Color(1, 1, 1, 0.6))
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -638,24 +741,18 @@ func _draw_arrows() -> void:
 	for d: int in [-1, 1]:
 		var r: Rect2 = a["left"] if d < 0 else a["right"]
 		var on: bool = steer_axis * d > 0.0 or external_steer * d > 0.3
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(1, 1, 1, 0.24 if on else 0.1)
-		sb.set_corner_radius_all(int(22 * k))
-		sb.border_color = Color(1, 1, 1, 0.22)
-		sb.set_border_width_all(2)
-		ci.draw_style_box(sb, r)
-		# Arrows are drawn, not typed: the UI font has no arrow glyphs.
+		_glass(r, 20.0 * k, on)
+		# A chevron, drawn (the UI font has no arrow glyphs).
 		var m := r.get_center()
-		var s := 22.0 * k
-		ci.draw_colored_polygon(PackedVector2Array([m + Vector2(d * s, 0), m + Vector2(-d * s * 0.7, -s),
-				m + Vector2(-d * s * 0.7, s)]), Color(1, 1, 1, 0.85 if on else 0.55))
+		var s := 20.0 * k
+		ci.draw_polyline(PackedVector2Array([m + Vector2(-d * s * 0.45, -s), m + Vector2(d * s * 0.45, 0),
+				m + Vector2(-d * s * 0.45, s)]), Color(1, 1, 1, 0.95 if on else 0.7), 5.0 * k, true)
 	# Horn button above the arrows.
 	var hc := _horn_center()
 	var hr := _horn_radius()
-	ci.draw_circle(hc, hr, Color(0.06, 0.07, 0.09, 0.6 if horn_held else 0.4))
-	ci.draw_arc(hc, hr, 0.0, TAU, 32, Color(1, 1, 1, 0.25), 2.0, true)
+	_glass_circle(hc, hr, horn_held)
 	ci.draw_set_transform(hc, 0.0, Vector2.ONE)
-	_draw_horn_icon(hr * 0.75, Color(ACCENT, 1.0) if horn_held else Color(1, 1, 1, 0.7))
+	_draw_horn_icon(hr * 0.75, Color(1, 1, 1, 0.95) if horn_held else Color(1, 1, 1, 0.7))
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -674,46 +771,34 @@ func _draw_pedal(rect: Rect2, pressed: bool, label: String, ribs: int) -> void:
 	var ci := _controls
 	var k := _k()
 	var r := rect
-	if pressed:  # pushed in: a touch smaller and lower
-		r = r.grow(-r.size.x * 0.04)
-		r.position.y += r.size.y * 0.03
-	var corner := int(14 * k)
-	var shadow := StyleBoxFlat.new()
-	shadow.bg_color = Color(0, 0, 0, 0.25)
-	shadow.set_corner_radius_all(corner)
-	ci.draw_style_box(shadow, Rect2(r.position + Vector2(0, 5 * k), r.size))
-	var face := StyleBoxFlat.new()
-	face.set_corner_radius_all(corner)
-	face.bg_color = Color(0.45, 0.47, 0.51, 0.9) if pressed else Color(0.66, 0.68, 0.72, 0.8)
-	face.border_color = Color(0.14, 0.15, 0.17, 0.9)
-	face.set_border_width_all(maxi(2, int(3 * k)))
-	ci.draw_style_box(face, r)
-	# Rubber ribs.
-	var inner := r.grow(-minf(r.size.x, r.size.y) * 0.16)
-	var bh := inner.size.y / float(ribs * 2 - 1)
-	var rib := StyleBoxFlat.new()
-	rib.bg_color = Color(0.09, 0.09, 0.1, 0.92)
-	rib.set_corner_radius_all(int(bh * 0.5))
-	for i in ribs:
-		ci.draw_style_box(rib, Rect2(inner.position + Vector2(0, i * 2 * bh), Vector2(inner.size.x, bh)))
-	var font := BOLD
-	var fs := int(16 * k)
-	var ts := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	if pressed:  # pushed in: a touch smaller
+		r = r.grow(-r.size.x * 0.035)
+	_glass(r, 16.0 * k, pressed)
+	# A few thin grip lines across the pad.
+	var inner := r.grow(-minf(r.size.x, r.size.y) * 0.22)
+	var n := maxi(3, ribs - 2)
+	for i in n:
+		var y := inner.position.y + inner.size.y * (i + 0.5) / float(n)
+		ci.draw_line(Vector2(inner.position.x, y), Vector2(inner.end.x, y),
+				Color(1, 1, 1, 0.5 if pressed else 0.28), maxf(2.0, 2.0 * k), true)
+	var fs := int(14 * k)
+	var ts := MEDIUM.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 	var at := Vector2(rect.get_center().x - ts.x * 0.5, rect.position.y - 8 * k)
-	ci.draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.45))
-	ci.draw_string(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+	ci.draw_string_outline(MEDIUM, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.4))
+	ci.draw_string(MEDIUM, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 			Color(1, 1, 1, 0.9 if pressed else 0.6))
 
 
-## Round speedometer: needle, lit arc, red zone, digital readout and gear.
+## Digital speed panel: the gear in a box, big speed digits, a rev bar.
 func _draw_gauge() -> void:
 	var g := _gauge
 	var r := _gauge_radius()
 	var k := _k()
 	var c := Vector2(r, r)
 	var unit := 2.237 if mph else 3.6
-	var max_v := 180.0 if mph else 280.0
-	var major := 20.0 if mph else 40.0
+	var max_v := 240.0 if mph else 400.0
+	var major := 40.0 if mph else 50.0
+	var minor := 10.0
 	var a0 := PI * 0.75
 	var sweep := PI * 1.5
 	g.draw_circle(c, r, Color(0.03, 0.035, 0.045, 0.78))
@@ -728,11 +813,11 @@ func _draw_gauge() -> void:
 				Color(1, 1, 1, 0.9 if is_major else 0.45), (2.5 if is_major else 1.5) * k, true)
 		if is_major:
 			var txt := str(int(v))
-			var fs := int(13 * k)
+			var fs := int(12 * k)
 			var ts := BOLD.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 			g.draw_string(BOLD, c + dir * r * 0.62 + Vector2(-ts.x * 0.5, fs * 0.35), txt,
 					HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.75))
-		v += 10.0
+		v += minor
 	var cur := _gauge_speed * unit
 	var t := clampf(cur / max_v, 0.0, 1.0)
 	if t > 0.002:
@@ -768,12 +853,13 @@ func _draw_gauge() -> void:
 # ---------------------------------------------------------------- updates
 
 func set_values(score: float, distance_m: float, speed_ms: float, flow: float,
-		flow_active: bool, streak: int, gear := 1) -> void:
+		flow_active: bool, streak: int, gear := 1, rpm := -1.0) -> void:
 	_score.text = _fmt(int(score))
 	_dist.text = "%.2f km" % (distance_m / 1000.0)
-	if absf(speed_ms - _gauge_speed) > 0.03 or gear != _gear:
+	if absf(speed_ms - _gauge_speed) > 0.03 or gear != _gear or absf(rpm - _rpm) > 0.02:
 		_gauge_speed = speed_ms
 		_gear = gear
+		_rpm = rpm
 		_gauge.queue_redraw()
 	if flow_active:
 		_mult.text = "FLOW DRIVE  x2"
@@ -850,38 +936,39 @@ func set_popup_size_text(t: String) -> void:
 
 
 func popup(text: String, sub: String, color: Color, big := false) -> void:
-	# Up in the sky above the road, never over it. No dark box (playtest:
-	# "too big, hides the road, very dark"); a crisp dark outline keeps it
+	# On the left, under the score: never over the road or the traffic ahead
+	# (playtest: centred above the road it hid the cars, worst on phones where
+	# the HUD is 1.3x larger). No dark box; a crisp dark outline keeps it
 	# readable over bright sky and tunnel lights.
 	var vp := get_viewport_rect().size
 	var k := popup_scale
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_theme_constant_override("separation", -6)
-	var a := _label(int((46 if big else 38) * k), color, int(10 * k))
+	var a := _label(int((36 if big else 30) * k), color, int(9 * k))
 	a.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
 	a.text = text
-	a.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	a.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	box.add_child(a)
 	if sub != "":
-		var b := _label(int(28 * k), Color(1.0, 0.93, 0.5), int(8 * k))
+		var b := _label(int(22 * k), Color(1.0, 0.93, 0.5), int(7 * k))
 		b.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
 		b.text = sub
-		b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		box.add_child(b)
 	# Only the newest popup stays readable.
 	for c in _popup_root.get_children():
 		c.queue_free()
 	_popup_root.add_child(box)
 	var sz := box.get_combined_minimum_size()
-	box.size = Vector2(vp.x, sz.y)
-	box.position = Vector2(0, vp.y * 0.13)
-	box.pivot_offset = Vector2(vp.x * 0.5, sz.y * 0.5)
+	box.size = Vector2(vp.x * 0.4, sz.y)
+	box.position = Vector2(vp.x * 0.02, vp.y * 0.235)
+	box.pivot_offset = Vector2(0.0, sz.y * 0.5)
 	box.scale = Vector2(0.7, 0.7)
 	var tw := box.create_tween()
 	tw.tween_property(box, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_interval(0.6)
-	tw.parallel().tween_property(box, "position:y", box.position.y - 16, 0.8).set_delay(0.6)
+	tw.parallel().tween_property(box, "position:x", box.position.x + 10, 0.8).set_delay(0.6)
 	tw.tween_property(box, "modulate:a", 0.0, 0.25)
 	tw.tween_callback(box.queue_free)
 

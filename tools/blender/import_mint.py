@@ -40,10 +40,12 @@ TEX = 1024
 CARS = {
     # pipes: exhaust tips as fractions of the half width (flames come out of them),
     # pipe_z / plate_z: their heights (m); spokes / twin_spokes: the game wheels' style.
-    "vanta": dict(src="red-sports-car.glb", L=4.48, W=2.12, spokes=5, twin_spokes=True, pipes=[-0.55, 0.55], tail="pair", hue_tol=0.12),
+    # vanta now comes from the Khronos Car Concept (tools/blender/import_concept.py);
+    # its old settings stay here for reference.
+    "vanta": dict(replaced="tools/blender/import_concept.py", cabin=True, two_seater=True, src="red-sports-car.glb", L=4.48, W=2.12, head_box=(0.5, 0.92, 0.08, 0.68, 0.42, 0.8), spokes=5, twin_spokes=True, pipes=[-0.55, 0.55], tail="pair", hue_tol=0.12),
     "kestrel": dict(src="red-hot-hatchback.glb", L=4.06, W=2.02, spokes=6, pipes=[0.55], tail="pair", tail_h=0.09, tail_wrap=0.34),
-    "meridian": dict(wheel="mesh", src="drift-sedan.glb", L=4.86, wheel_slack=0.07, W=2.09, spokes=10, pipes=[-0.62, -0.5, 0.5, 0.62]),
-    "brute": dict(src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6], tail="pair", tail_h=0.08,
+    "meridian": dict(wheel="mesh", src="drift-sedan.glb", head_box=(0.3, 1.0, 0.0, 0.8, 0.4, 0.95), head_pink=True, head_pale=0.4, L=4.86, wheel_slack=0.07, W=2.09, spokes=10, pipes=[-0.62, -0.5, 0.5, 0.62]),
+    "brute": dict(head_zmin=0.55, src="muscle-car-convertible.glb", L=4.78, W=2.16, spokes=5, pipes=[-0.6, 0.6], tail="pair", tail_h=0.08,
                   side_paint=True, side_z=0.12),
     "ronin": dict(wheel="mesh", src="1990s-tuner-coupe.glb", L=4.45, W=2.15, paint=(0.40, 0.56, 0.80), spokes=6, twin_spokes=True,
                   pipes=[-0.08, 0.08], tail_band=(0.72, 0.95)),
@@ -79,6 +81,12 @@ for _w, (_b, _end, _side, _seed) in {"t_sedan_wreck": ("t_sedan", "front", 1.0, 
                                     "t_suv_wreck": ("t_suv", "front", -1.0, 13)}.items():
     TRAFFIC[_w] = dict(TRAFFIC[_b], crush=(_end, _side, _seed))
 CARS.update(TRAFFIC)
+# These are now original bodies built by tools/blender/build_body.py (the Mint
+# sources were AI-generated and lumpy); their settings stay here for reference.
+for _n in ("meridian", "kestrel", "brute", "ronin", "halcyon", "solstice", "vortex", "zenith",
+           "t_sedan", "t_police", "t_hatch", "t_suv", "t_van", "t_pickup", "t_truck", "t_bus",
+           "t_sedan_wreck", "t_hatch_wreck", "t_suv_wreck"):
+    CARS[_n]["replaced"] = "tools/blender/build_body.py"
 
 # Motorcycles: rider placement measured on each model (at L=2.05): grip (x, y, z)
 # of the right grip, pelvis on the seat, right ankle on the peg; plate (y, z).
@@ -494,7 +502,45 @@ def make_textures(name, img, lab, fid, cfg):
     rim = (((lab & HUB) > 0) & (lum > 0.25)).astype(np.float32)
     red = (rgb[:, :, 0] > 0.07) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 1.5 * rgb[:, :, 2])   # dark red lenses too
     white = (mn > 0.72) & (dist > tol)
+    if cfg.get("head_zmin") and cfg.get("_me") is not None:   # chrome bumpers below the lamps are not lamps
+        fz = np.array([p.center.z for p in cfg["_me"].polygons])
+        tz = np.where(fid >= 0, fz[np.maximum(fid, 0)], 0.0)
+        white &= tz > cfg["head_zmin"]
     lamp = ((((lab & REAR) > 0) & red) | (((lab & FRONT) > 0) & white)).astype(np.float32) * (paint < 0.05)
+    hb = cfg.get("head_box")
+    if hb and cfg.get("_me") is not None:
+        # Headlamps the texture paints pale grey (they pass for smudges in the
+        # paint): faces in the lamp zone (|x| from..to, metres back from the nose,
+        # height) that are pale, or whose mirror image is, are lamps: both sides alike.
+        me_ = cfg["_me"]
+        nfc = len(me_.polygons)
+        vf = fid >= 0
+        cnt = np.bincount(fid[vf], minlength=nfc).astype(np.float64)
+        if cfg.get("head_pink"):   # lenses the generator tinted pink
+            look = (rgb[:, :, 0] - rgb[:, :, 1] > 0.07) & (rgb[:, :, 2] - rgb[:, :, 1] > 0.02) & (mx > 0.3)
+        else:
+            look = (mn > 0.46) & (sat < 0.3)
+        pale = np.bincount(fid[vf], weights=look[vf].astype(np.float64),
+                           minlength=nfc) / np.maximum(cnt, 1)
+        cen = np.array([tuple(p.center) for p in me_.polygons])
+        nose = cen[:, 1].max()
+        inbox = ((np.abs(cen[:, 0]) > hb[0]) & (np.abs(cen[:, 0]) < hb[1]) & (nose - cen[:, 1] > hb[2])
+                 & (nose - cen[:, 1] < hb[3]) & (cen[:, 2] > hb[4]) & (cen[:, 2] < hb[5]))
+        idx = np.flatnonzero(inbox)
+        mir = cen[idx] * np.array([-1, 1, 1])
+        near = idx[np.argmin(((mir[:, None, :] - cen[idx][None, :, :]) ** 2).sum(2), axis=1)]
+        is_lamp = np.zeros(nfc, dtype=bool)
+        is_lamp[idx] = np.maximum(pale[idx], pale[near]) > cfg.get("head_pale", 0.62)
+        hl = np.zeros(valid.shape, dtype=np.float32)
+        hl[vf] = is_lamp[fid[vf]]
+        # a clean outline: blurred within the used texels, re-thresholded a little inside
+        # (the faces' own edges zigzag)
+        vfl = vf.astype(np.float32)
+        hl = blur(hl * vfl, 5) / np.maximum(blur(vfl, 5), 1e-3)
+        hl = np.clip((hl - 0.5) / 0.12, 0, 1) * vf
+        lamp = np.maximum(lamp, hl)
+        paint = paint * (1 - hl)
+        print("head_box: %d lamp faces" % int(is_lamp.sum()))
     lamp = np.maximum(lamp, (((lab & TAILBAND) > 0) & (paint < 0.05) & ~window).astype(np.float32))
     if cfg.get("keep_livery"):   # every body panel is "paint" (glossy), its colours kept
         paint = (valid & ~wheel).astype(np.float32) * (1 - glass) * (1 - lamp)
@@ -508,13 +554,33 @@ def make_textures(name, img, lab, fid, cfg):
     soft = np.where(pm > 0, soft, lum)
     soft = np.where(pm > 0, soft, blur(lum * pm, 12) / np.maximum(blur(pm, 12), 1e-3))   # flecks: nearby paint
     shade = np.clip(soft / max(ref_l, 0.05), 0.8, 1.08)[:, :, None] * 0.5
-    if not cfg.get("keep_livery"):
-        rgb = rgb * (1 - paint[:, :, None]) + shade * paint[:, :, None]
-    rgb = pad(np.where(valid[:, :, None], rgb, 0).astype(np.float32), valid)
+    size = TEX
+    if cfg.get("hires") and h > TEX:
+        # Player cars: the model's own texture at full resolution (lamps, grilles,
+        # badges and vents stay sharp), and the paint flat. The generated texture has
+        # reflections painted into it (light streaks, dark blotches); real paint is
+        # one colour, and its light and shade come from the lighting, so the paint
+        # texels hold plain 0.5 grey (the shader tints it). Masks stay at TEX: their
+        # edges are smooth curves anyway.
+        f = h // TEX
+        size = h
+
+        def upn(m):
+            return np.repeat(np.repeat(m, f, 0), f, 1)
+        P = smooth(upn(paint.astype(np.float32)))
+        V = upn(valid)
+        rgb = px.reshape(h, w, 4)[:, :, :3]
+        if not cfg.get("keep_livery"):
+            rgb = rgb * (1 - P[:, :, None]) + 0.5 * P[:, :, None]
+        rgb = pad(np.where(V[:, :, None], rgb, 0).astype(np.float32), V, 32)
+    else:
+        if not cfg.get("keep_livery"):
+            rgb = rgb * (1 - paint[:, :, None]) + shade * paint[:, :, None]
+        rgb = pad(np.where(valid[:, :, None], rgb, 0).astype(np.float32), valid)
     print("mask cover: paint %.2f glass %.2f rim %.3f lamp %.3f" % (
         paint.mean(), glass.mean(), rim.mean(), lamp.mean()))
-    base = bpy.data.images.new(name + "_base", TEX, TEX, alpha=False)
-    base.pixels.foreach_set(np.dstack([rgb, np.ones((TEX, TEX))]).astype(np.float32).ravel())
+    base = bpy.data.images.new(name + "_base", size, size, alpha=False)
+    base.pixels.foreach_set(np.dstack([rgb, np.ones((size, size))]).astype(np.float32).ravel())
     mask = bpy.data.images.new(name + "_mask", TEX, TEX, alpha=True)
     mask.colorspace_settings.name = "Non-Color"
     mask.pixels.foreach_set(np.dstack([paint, glass, rim, lamp]).astype(np.float32).ravel())
@@ -1337,6 +1403,159 @@ def clean_copy(body):
     return dup
 
 
+def denoise(me, n_iter=30, v_iter=20, sigma_r=0.3):
+    """Feature-preserving smoothing (bilateral normal filtering, then vertices moved to
+    fit the filtered face normals). The generated models' panels are lumpy: low dents
+    and bulges a few degrees off, which make reflections wobble (the "melted" look).
+    Each face normal is averaged with its neighbours', weighted by how alike they are,
+    so a 5 degree ripple is ironed flat while a 40 degree crease (bumper lip, window
+    edge, intake) keeps its edge. Open edges stay where they are."""
+    if n_iter <= 0:
+        return
+    nv, npl = len(me.vertices), len(me.polygons)
+    co = np.empty(nv * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(nv, 3)
+    lv = np.empty(len(me.loops), dtype=np.int64)
+    me.loops.foreach_get("vertex_index", lv)
+    ls = np.empty(npl, dtype=np.int64)
+    lt = np.empty(npl, dtype=np.int64)
+    me.polygons.foreach_get("loop_start", ls)
+    me.polygons.foreach_get("loop_total", lt)
+    lp = np.repeat(np.arange(npl), lt)                       # polygon of each loop
+    nxt = np.arange(len(lv)) + 1
+    last = ls + lt - 1
+    nxt[last] = ls                                           # next loop round the polygon
+    lv2 = lv[nxt]
+
+    def faces(c):
+        cr = np.cross(c[lv], c[lv2])
+        nrm = np.zeros((npl, 3))
+        np.add.at(nrm, lp, cr)                               # Newell: 2 x area x normal
+        area = np.linalg.norm(nrm, axis=1) * 0.5
+        nrm /= np.maximum(area * 2, 1e-12)[:, None]
+        cen = np.zeros((npl, 3))
+        np.add.at(cen, lp, c[lv])
+        return nrm, cen / lt[:, None], area
+
+    # face pairs sharing a vertex
+    order = np.argsort(lv, kind="stable")
+    sv, sp = lv[order], lp[order]
+    bounds = np.flatnonzero(np.diff(sv)) + 1
+    pi, pj = [], []
+    for grp in np.split(sp, bounds):
+        g = np.unique(grp)
+        if len(g) > 1:
+            a, b = np.meshgrid(g, g)
+            k = a != b
+            pi.append(a[k])
+            pj.append(b[k])
+    pi, pj = np.concatenate(pi), np.concatenate(pj)
+    key = np.unique(pi * npl + pj)
+    pi, pj = key // npl, key % npl
+    # fixed vertices: on an open edge (edge used by one face)
+    e = np.sort(np.stack([lv, lv2], 1), 1)
+    ek, ecount = np.unique(e[:, 0] * nv + e[:, 1], return_counts=True)
+    open_e = ek[ecount == 1]
+    fixed = np.zeros(nv, dtype=bool)
+    fixed[open_e // nv] = True
+    fixed[open_e % nv] = True
+    move = ~fixed
+    nrm, cen, area = faces(co)
+    d = np.linalg.norm(cen[pi] - cen[pj], axis=1)
+    sig_s = max(float(d.mean()), 1e-4)
+    w_s = np.exp(-d * d / (2 * sig_s * sig_s)) * area[pj]
+    n0 = nrm.copy()
+    for _ in range(n_iter):
+        dn = nrm[pi] - nrm[pj]
+        w = w_s * np.exp(-np.einsum("ij,ij->i", dn, dn) / (2 * sigma_r * sigma_r))
+        acc = nrm * area[:, None]
+        np.add.at(acc, pi, nrm[pj] * w[:, None])
+        nrm = acc / np.maximum(np.linalg.norm(acc, axis=1), 1e-12)[:, None]
+    vdeg = np.bincount(lv, minlength=nv).astype(np.float64)
+    for _ in range(v_iter):
+        _, cen, _ = faces(co)
+        off = np.einsum("ij,ij->i", nrm[lp], cen[lp] - co[lv])
+        acc = np.zeros((nv, 3))
+        np.add.at(acc, lv, nrm[lp] * off[:, None])
+        co = co + (acc / np.maximum(vdeg, 1)[:, None]) * move[:, None]
+    me.vertices.foreach_set("co", co.ravel())
+    me.update()
+    turn = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", n0, nrm), -1, 1)))
+    print("denoise: face normals turned median %.1f, 90%% %.1f deg; sigma_s %.3f m" % (
+        float(np.median(turn)), float(np.percentile(turn, 90)), sig_s))
+
+
+def fair_shading(me, n_iter=6, sigma_r=0.25, angle=40.0):
+    """Shading normals that ignore the generated surface's small bumps but keep its
+    creases. The face normals are filtered (each averaged with its neighbours',
+    weighted by how alike they are: a 5-10 degree ripple is averaged out, a crease
+    is not), a few passes only, so the broad curvature of bonnet and wings stays.
+    Each face corner then takes the area-weighted mean of the filtered normals of
+    the faces round its vertex on the same side of any crease. The shape is not
+    moved (moving vertices to fit filtered normals flattens the curves into planes)."""
+    nv, npl = len(me.vertices), len(me.polygons)
+    co = np.empty(nv * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(nv, 3)
+    lv = np.empty(len(me.loops), dtype=np.int64)
+    me.loops.foreach_get("vertex_index", lv)
+    ls = np.empty(npl, dtype=np.int64)
+    lt = np.empty(npl, dtype=np.int64)
+    me.polygons.foreach_get("loop_start", ls)
+    me.polygons.foreach_get("loop_total", lt)
+    lp = np.repeat(np.arange(npl), lt)
+    nxt = np.arange(len(lv)) + 1
+    nxt[ls + lt - 1] = ls
+    cr = np.cross(co[lv], co[lv[nxt]])
+    nrm = np.zeros((npl, 3))
+    np.add.at(nrm, lp, cr)
+    area = np.linalg.norm(nrm, axis=1) * 0.5
+    nrm /= np.maximum(area * 2, 1e-12)[:, None]
+    cen = np.zeros((npl, 3))
+    np.add.at(cen, lp, co[lv])
+    cen /= lt[:, None]
+    order = np.argsort(lv, kind="stable")
+    sv, sl = lv[order], order
+    groups = np.split(sl, np.flatnonzero(np.diff(sv)) + 1)   # loops round each vertex
+    pi, pj = [], []
+    for g in groups:
+        f = np.unique(lp[g])
+        if len(f) > 1:
+            a, b = np.meshgrid(f, f)
+            k = a != b
+            pi.append(a[k])
+            pj.append(b[k])
+    pi, pj = np.concatenate(pi), np.concatenate(pj)
+    key = np.unique(pi * npl + pj)
+    pi, pj = key // npl, key % npl
+    d = np.linalg.norm(cen[pi] - cen[pj], axis=1)
+    sig_s = max(float(d.mean()), 1e-4)
+    w_s = np.exp(-d * d / (2 * sig_s * sig_s)) * area[pj]
+    n0 = nrm.copy()
+    for _ in range(n_iter):
+        dn = nrm[pi] - nrm[pj]
+        w = w_s * np.exp(-np.einsum("ij,ij->i", dn, dn) / (2 * sigma_r * sigma_r))
+        acc = nrm * area[:, None]
+        np.add.at(acc, pi, nrm[pj] * w[:, None])
+        nrm = acc / np.maximum(np.linalg.norm(acc, axis=1), 1e-12)[:, None]
+    cos_a = math.cos(math.radians(angle))
+    out = np.zeros((len(lv), 3))
+    for g in groups:
+        f = lp[g]
+        fn = nrm[f]
+        same = (fn @ fn.T) > cos_a                     # corners on the same side of a crease
+        out[g] = same @ (fn * area[f][:, None])
+    out /= np.maximum(np.linalg.norm(out, axis=1), 1e-12)[:, None]
+    for p in me.polygons:
+        p.use_smooth = True
+    me.normals_split_custom_set([tuple(v) for v in out])
+    me.update()
+    turn = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", n0, nrm), -1, 1)))
+    print("fair shading: face normals turned median %.1f, 90%% %.1f deg" % (
+        float(np.median(turn)), float(np.percentile(turn, 90))))
+
+
 def crisp_shading(body, angle=42.0):
     """Smooth panels, sharp creases: edges sharper than the angle keep their edge,
     and the normals are weighted by face area (a generated mesh's slivers no
@@ -1473,8 +1692,261 @@ def bake_normals(name, src, dst, glass, size=2048, cfg=None, base=None, paint=No
     print("normal detail: mean tilt %.3f" % float(np.mean(np.hypot(det[:, :, 0], det[:, :, 1])[used])))
 
 
+def split_glass(body, glass, fid, thr=0.93):
+    """The windows as their own part, "Glass" (material GlassTint: the game draws it
+    tinted and see-through). A face goes if nearly all its texels are glass; faces
+    on the window's edge stay on the body, where the mask draws them as opaque dark
+    glass: the black frit band real windows have round their edge (and it hides
+    the faces' zigzag)."""
+    me = body.data
+    n = len(me.polygons)
+    vf = fid >= 0
+    cnt = np.bincount(fid[vf], minlength=n).astype(np.float64)
+    g = np.bincount(fid[vf], weights=glass[vf].astype(np.float64), minlength=n) / np.maximum(cnt, 1)
+    cz = np.array([p.center.z for p in me.polygons])
+    sel = (g > thr) & (cnt >= 2) & (cz > 0.5 * cz.max())   # windows are on the upper half
+    # no stray patches: only connected pieces of 25+ faces (a window, not a fleck)
+    bm0 = bmesh.new()
+    bm0.from_mesh(me)
+    bm0.faces.ensure_lookup_table()
+    seen = np.zeros(n, dtype=bool)
+    for f0 in bm0.faces:
+        if not sel[f0.index] or seen[f0.index]:
+            continue
+        stack, island = [f0], []
+        seen[f0.index] = True
+        while stack:
+            f = stack.pop()
+            island.append(f.index)
+            for e in f.edges:
+                for f2 in e.link_faces:
+                    if sel[f2.index] and not seen[f2.index]:
+                        seen[f2.index] = True
+                        stack.append(f2)
+        if len(island) < 25:
+            sel[island] = False
+    bm0.free()
+    if sel.sum() < 8:
+        print("split_glass: no clear windows")
+        return None
+    bpy.ops.object.select_all(action="DESELECT")
+    body.select_set(True)
+    bpy.context.view_layer.objects.active = body
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    ebm = bmesh.from_edit_mesh(me)
+    ebm.faces.ensure_lookup_table()
+    for f in ebm.faces:
+        f.select_set(bool(sel[f.index]))
+    ebm.select_flush_mode()
+    bmesh.update_edit_mesh(me)
+    bpy.ops.mesh.separate(type="SELECTED")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    gl = [o for o in bpy.context.selected_objects if o != body][0]
+    gl.name = "Glass"
+    gm = bpy.data.materials.new("GlassTint")
+    gm.diffuse_color = (0.02, 0.025, 0.03, 0.5)
+    gl.data.materials.clear()
+    gl.data.materials.append(gm)
+    print("split_glass: %d faces see-through (of %d)" % (int(sel.sum()), n))
+    return gl
+
+
+def _box(bm, centre, size, rot_x=0.0, bevel=0.0):
+    """A box into bm (optionally tilted about X, edges rounded)."""
+    r = bmesh.ops.create_cube(bm, size=1.0)
+    vs = r["verts"]
+    bmesh.ops.scale(bm, vec=Vector(size), verts=vs)
+    if rot_x:
+        bmesh.ops.rotate(bm, cent=Vector((0, 0, 0)), matrix=Matrix.Rotation(rot_x, 3, "X"), verts=vs)
+    bmesh.ops.translate(bm, vec=Vector(centre), verts=vs)
+    if bevel > 0:
+        edges = list({e for v in vs for e in v.link_edges})
+        bmesh.ops.bevel(bm, geom=edges, offset=bevel, segments=2, affect="EDGES", profile=0.5)
+
+
+def _hull2d(pts):
+    """Convex hull of 2D points (monotone chain), counter-clockwise."""
+    p = sorted(set((round(float(x), 4), round(float(y), 4)) for x, y in pts))
+    if len(p) < 3:
+        return np.array(p)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for q in p:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(p):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], q) <= 0:
+            hi.pop()
+        hi.append(q)
+    return np.array(lo[:-1] + hi[:-1])
+
+
+def add_interior(body, glass, cfg):
+    """A simple cabin behind the tinted glass, so it doesn't show an empty shell or
+    the road through the far side: the body's own inner skin (its faces round the
+    cabin, turned inward: door cards, headliner), a floor, a dashboard, two seats
+    (a bench behind them in four-seaters) and a steering wheel (left-hand drive).
+    One dark material, "Interior"; the game hides it beyond 40 m."""
+    gco = np.array([tuple(glass.matrix_world @ v.co) for v in glass.data.vertices])
+    # the side windows bound the cabin lengthwise (a glass engine cover behind it does not)
+    side = np.array([tuple(p.center) for p in glass.data.polygons if abs(p.normal.x) > 0.55])
+    bco = np.array([tuple(v.co) for v in body.data.vertices])
+    hw = float(np.abs(bco[:, 0]).max())
+    belt = float(np.percentile(gco[:, 2], 4))         # lowest window line
+    roof = float(gco[:, 2].max())
+    y0, y1 = (float(x) for x in np.percentile((side if len(side) > 20 else gco)[:, 1], [2, 98]))
+    g0, g1 = (float(x) for x in np.percentile(gco[:, 1], [1, 99]))   # under all the glass
+    floor = max(float(bco[:, 2].min()) + 0.18, belt - 0.62)
+    inner = hw * 0.86
+    bm = bmesh.new()
+    # inner skin: body faces round the cabin, copied, turned inward, 12 mm in
+    src = bmesh.new()
+    src.from_mesh(body.data)
+    keep = [f for f in src.faces if (floor - 0.05 < f.calc_center_median().z < roof + 0.05
+                                     and min(y0, g0) - 0.1 < f.calc_center_median().y < max(y1, g1) + 0.1)]
+    gone = [f for f in src.faces if f not in set(keep)]
+    bmesh.ops.delete(src, geom=gone, context="FACES")
+    for v in src.verts:
+        v.co -= v.normal * 0.012
+    bmesh.ops.reverse_faces(src, faces=src.faces)
+    tmp = bpy.data.meshes.new("skin")
+    src.to_mesh(tmp)
+    src.free()
+    bm.from_mesh(tmp)
+    bpy.data.meshes.remove(tmp)
+    cy = (y0 + y1) / 2
+    L = y1 - y0
+    # floor and dashboard
+    _box(bm, (0, cy, floor), (2 * inner, L, 0.04))
+    # bulkheads closing the cabin at both ends (else the open shell, and the backs
+    # of the lamps, show through the glass)
+    ya, yb = min(y0, g0) - 0.12, max(y1, g1) + 0.12
+    for yy in (ya, yb):   # each the body's own cross-section there, shrunk 12% inward
+        sl = bco[(np.abs(bco[:, 1] - yy) < 0.05) & (bco[:, 2] > floor)][:, [0, 2]]
+        if len(sl) < 8:
+            continue
+        sl = np.vstack([sl, sl * np.array([-1, 1])])   # symmetric
+        hull = _hull2d(sl)
+        c = np.array([0.0, (sl[:, 1].min() + sl[:, 1].max()) / 2])
+        ring = [bm.verts.new((float(x), yy, float(z))) for x, z in c + (hull - c) * 0.88]
+        bm.faces.new(ring)
+        bm.faces.new([bm.verts.new(tuple(v.co)) for v in reversed(ring)])
+    if g0 < y0 - 0.1:   # glass behind the seats (a mid-engined car): a dark engine cover under it
+        _box(bm, (0, (ya + y0) / 2, belt - 0.1), (2 * inner * 0.9, y0 - ya, 0.25), bevel=0.04)
+    dash_y = y1 - 0.18 * L
+    _box(bm, (0, dash_y, belt - 0.08), (2 * inner * 0.98, 0.32, 0.2), bevel=0.03)
+    # seats: cushion, back (leaning back), headrest
+    sx = inner * 0.47
+    k = min(1.0, (roof - floor) / 1.08)   # low sports cars: lower seats
+    seat_y = cy - 0.12 * L
+    four = L > 2.2 and not cfg.get("two_seater")
+    for x in (-sx, sx):
+        _box(bm, (x, seat_y, floor + 0.2 * k), (0.5, 0.52, 0.13), bevel=0.04)
+        _box(bm, (x, seat_y - 0.3, floor + 0.5 * k), (0.5, 0.13, 0.6 * k), rot_x=-0.3, bevel=0.04)
+        _box(bm, (x, seat_y - 0.3 - 0.36 * k * 0.3, floor + 0.86 * k), (0.26, 0.1, 0.15), rot_x=-0.3, bevel=0.03)
+    if four:   # rear bench
+        _box(bm, (0, seat_y - 0.85, floor + 0.2 * k), (2 * inner * 0.8, 0.45, 0.13), bevel=0.04)
+        _box(bm, (0, seat_y - 1.08, floor + 0.46 * k), (2 * inner * 0.8, 0.12, 0.5 * k), rot_x=-0.3, bevel=0.04)
+    # steering wheel on the driver's (left, -x) side, facing the seat
+    r = bmesh.ops.create_circle(bm, cap_ends=False, radius=0.18, segments=20)
+    ring = r["verts"]
+    ext = bmesh.ops.extrude_edge_only(bm, edges=list({e for v in ring for e in v.link_edges}))
+    newv = [e for e in ext["geom"] if isinstance(e, bmesh.types.BMVert)]
+    bmesh.ops.scale(bm, vec=Vector((0.78, 0.78, 1.0)), verts=newv)
+    wheel = ring + newv
+    bmesh.ops.rotate(bm, cent=Vector((0, 0, 0)), matrix=Matrix.Rotation(math.radians(90 - 24), 3, "X"), verts=wheel)
+    bmesh.ops.translate(bm, vec=Vector((-sx, dash_y - 0.3, belt - 0.02)), verts=wheel)
+    me = bpy.data.meshes.new("Interior")
+    bm.to_mesh(me)
+    bm.free()
+    for p in me.polygons:
+        p.use_smooth = False
+    ob = bpy.data.objects.new("Interior", me)
+    bpy.context.scene.collection.objects.link(ob)
+    im = bpy.data.materials.new("Interior")
+    im.diffuse_color = (0.05, 0.05, 0.055, 1)
+    me.materials.append(im)
+    print("glass y %.2f..%.2f" % (g0, g1))
+    print("interior: %d faces, cabin y %.2f..%.2f, floor %.2f, belt %.2f, roof %.2f, %s" % (
+        len(me.polygons), y0, y1, floor, belt, roof, "four seats" if four else "two seats"))
+    return ob
+
+
+def normal_image(mat):
+    """The image wired into the material's normal map, if any."""
+    nt = mat.node_tree
+    for l in nt.links:
+        if l.to_node.type == "NORMAL_MAP" and l.from_node.type == "TEX_IMAGE":
+            return l.from_node.image
+    return None
+
+
+def source_detail(name, nimg, me, glass, paint, base, cfg):
+    """The source model's own normal map (same UVs: the body keeps them) as
+    assets/vehicles/<id>_normal.png: panel gaps, door and bonnet shut lines, vents,
+    lamp outlines and handles, crisp. High-passed and thresholded, so only sharp
+    features stay (the generated map also carries faint ripples, which read as
+    dents). Grooves also darken the base texture, like real shut lines."""
+    w0 = nimg.size[0]
+    px = np.empty(w0 * w0 * 4, dtype=np.float32)
+    nimg.pixels.foreach_get(px)
+    n = shrink(px.reshape(w0, w0, 4))[:, :, :3] * 2 - 1
+    _, fid = rasterise(me, np.zeros(len(me.polygons), dtype=np.int32))
+    used = fid >= 0
+    flat = np.zeros_like(n)
+    flat[:, :, 2] = 1
+    n = np.where(used[:, :, None], n, flat)
+    n /= np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
+    vf = used.astype(np.float32)
+    nb = cfg.get("detail_blur", 8)
+    low = np.dstack([blur(n[:, :, i] * vf, nb) for i in range(3)]) / np.maximum(blur(vf, nb), 1e-3)[:, :, None]
+    d = n - low
+    tilt = np.hypot(d[:, :, 0], d[:, :, 1])
+    print("source detail tilt percentiles 50/80/90/95/99:", np.round(np.percentile(tilt[used], [50, 80, 90, 95, 99]), 3))
+    t0, t1 = cfg.get("detail_min", (0.1, 0.2))
+    keep = np.clip((tilt - t0) / (t1 - t0), 0, 1)
+    keep = keep * keep * (3 - 2 * keep)
+    d = d * keep[:, :, None]
+    k = cfg.get("detail", 1.2) * (1 - 0.8 * glass)
+    det = np.dstack([d[:, :, 0] * k, d[:, :, 1] * k, np.ones(d.shape[:2])])
+    det /= np.linalg.norm(det, axis=2, keepdims=True)
+    inner = used.copy()
+    for _ in range(2):   # nothing on the last texels of a UV island (seams would show)
+        inner = ~grow(~inner)
+    det = np.where(inner[:, :, None], det, flat)
+    h, w = det.shape[:2]
+    # grooves: normals leaning in from both sides
+    div = np.gradient(det[:, :, 0], axis=1) + np.gradient(det[:, :, 1], axis=0)
+    cav = smooth(np.clip(-div * cfg.get("gap_dark", 1.2), 0, 1)) * inner
+    bw = base.size[0]
+    f = bw // w
+    bp = np.empty(bw * bw * 4, dtype=np.float32)
+    base.pixels.foreach_get(bp)
+    bp = bp.reshape(bw, bw, 4)
+    kk = 1 - cav * (0.45 + 0.35 * (paint > 0.5))
+    if f > 1:
+        kk = smooth(np.repeat(np.repeat(kk, f, 0), f, 1))
+    bp[:, :, :3] *= kk[:, :, None]
+    base.pixels.foreach_set(bp.ravel())
+    base.save()
+    print("shut lines: %.3f of the body" % float((cav > 0.3).mean()))
+    out = bpy.data.images.new(name + "_normal", w, h, alpha=False)
+    out.colorspace_settings.name = "Non-Color"
+    out.pixels.foreach_set(np.dstack([det * 0.5 + 0.5, np.ones((h, w))]).astype(np.float32).ravel())
+    out.filepath_raw = os.path.join(OUT_DIR, name + "_normal.png")
+    out.file_format = "PNG"
+    out.save()
+    print("normal detail: mean tilt %.3f" % float(np.mean(np.hypot(det[:, :, 0], det[:, :, 1])[used])))
+
+
 def build(name, cfg):
     clear()
+    cabin = []
     body = import_car(cfg)
     me = body.data
     src_img = base_image(me.materials[0])
@@ -1486,8 +1958,15 @@ def build(name, cfg):
         split_wheels(body, owner, wheels, me.materials[0])
         for o in [o for o in bpy.context.scene.objects if o.name.startswith("Wheel_")]:
             bpy.data.objects.remove(o, do_unlink=True)
-        hull = remesh_hull(body, wheels, cfg) if cfg.get("hull") else clean_copy(body)
-        src_img = bake_from(body, hull)
+        if cfg.get("hull"):
+            hull = remesh_hull(body, wheels, cfg)
+            src_img = bake_from(body, hull)
+        else:
+            # the original surface, cleaned (its UVs kept, so the model's
+            # own texture and normal map fit it as they are: no re-projection, which
+            # halved the resolution and blurred lamps and grilles)
+            hull = clean_copy(body)
+            denoise(hull.data, cfg.get("denoise", 0), cfg.get("denoise_v", 20), cfg.get("denoise_r", 0.3))
         from mathutils.bvhtree import BVHTree
         obm = bmesh.new()
         obm.from_mesh(body.data)
@@ -1505,14 +1984,29 @@ def build(name, cfg):
         labels, _ = face_labels(me, {}, 0.0, cfg.get("glass_zone"), cfg.get("tail_band"), fill, cfg.get("glass_from"),
                                 cfg.get("side_z", 0.3))
         lab, fid = rasterise(me, labels)
-        base, mask = make_textures(name, src_img, lab, fid, dict(cfg, clean_edges=True))
+        hires = not cfg.get("hull") and not cfg.get("traffic")
+        base, mask = make_textures(name, src_img, lab, fid, dict(cfg, clean_edges=True, hires=hires, _me=me))
+        nimg = normal_image(orig.data.materials[0])
         mat = paint_tex_material(base)
         me.materials.clear()
         me.materials.append(mat)
         if cfg.get("hull"):
             smooth_body(body, 0, cfg.get("normal_smooth", 1), 0)
+        elif cfg.get("fair_shading", 6):
+            fair_shading(me, cfg.get("fair_shading", 6), cfg.get("fair_r", 0.25), cfg.get("sharp_angle", 40.0))
         else:
             crisp_shading(body, cfg.get("sharp_angle", 42.0))
+        if hires and nimg is not None:
+            mpx = np.empty(TEX * TEX * 4, dtype=np.float32)
+            mask.pixels.foreach_get(mpx)
+            mpx = mpx.reshape(TEX, TEX, 4)
+            source_detail(name, nimg, me, mpx[:, :, 1], mpx[:, :, 0], base, cfg)
+            if cfg.get("cabin"):   # see-through windows and something behind them
+                gobj = split_glass(body, mpx[:, :, 1], fid)
+                if gobj is not None:
+                    cabin.append(gobj)
+                    if cfg.get("interior", True):
+                        cabin.append(add_interior(body, gobj, cfg))
         if cfg.get("hull") and not cfg.get("traffic"):   # (the original keeps its own detail)
             mpx = np.empty(TEX * TEX * 4, dtype=np.float32)
             mask.pixels.foreach_get(mpx)
@@ -1540,6 +2034,8 @@ def build(name, cfg):
     bpy.context.scene.collection.objects.link(root)
     body.parent = root
     for o in wobjs.values():
+        o.parent = root
+    for o in cabin:
         o.parent = root
     if cfg.get("crush"):
         bpy.context.view_layer.update()
@@ -1691,9 +2187,19 @@ def main():
     for name, cfg in CARS.items():
         if only and name not in only:
             continue
+        if cfg.get("replaced"):   # now built from another source (see the note in CARS)
+            print("%s: skipped, built by %s" % (name, cfg["replaced"]))
+            continue
+        if "--set" in argv:   # e.g. --set denoise=10,denoise_r=0.2 (tuning)
+            for kv in argv[argv.index("--set") + 1].split(","):
+                k, v = kv.split("=")
+                cfg = dict(cfg, **{k: float(v) if "." in v else int(v)})
         build(name, cfg)
     for name, cfg in BIKES.items():
         if not only or name not in only:   # bikes only when asked for by name
+            continue
+        if "--force" not in argv:   # the bikes are now built by tools/blender/build_bike.py
+            print("%s: skipped, built by tools/blender/build_bike.py (--force to convert the Mint model)" % name)
             continue
         build_bike(name, cfg)
 

@@ -11,7 +11,7 @@ func test_upgrades_improve_the_right_stats() -> void:
 	t.check(up["accel"] > base["accel"] * 1.3, "acceleration upgrade is noticeable")
 	t.check(up["lat_max"] > base["lat_max"] and up["steer_response"] > base["steer_response"], "handling upgrade")
 	t.check(up["brake_decel"] > base["brake_decel"] * 1.3, "brake upgrade")
-	t.check(car["stats"]["top_speed"] == 56.0, "catalog data is not modified")
+	t.check(car["stats"]["top_speed"] == 60.0, "catalog data is not modified")
 
 
 func test_upgrades_change_how_the_car_drives() -> void:
@@ -47,7 +47,7 @@ func test_car_ladder_gets_faster_and_dearer() -> void:
 
 
 func test_upgrade_costs_rise() -> void:
-	var car := CarCatalog.player_car("brute")
+	var car := CarCatalog.player_car("vortex")
 	for lv in range(2, Progression.MAX_LEVEL + 1):
 		t.check(Progression.upgrade_cost(car, lv) > Progression.upgrade_cost(car, lv - 1), "level %d dearer" % lv)
 

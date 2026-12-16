@@ -13,6 +13,9 @@ var best_score := 0
 var best_distance := 0.0
 var best_by_mode := {"endless": 0, "twoway": 0, "time": 0}
 var cash := 0
+## Turbo gas cans bought in the shop (one burns for a few seconds of big speed).
+var turbo_cans := 0
+const TURBO_PRICE := 1500
 var xp := 0
 var total_distance := 0.0
 var total_near_misses := 0
@@ -21,6 +24,8 @@ var runs := 0
 var selected_car := STARTER
 var plate := "FLOWLINE"   ## the player's number plate text, see clean_plate()
 var owned_cars: Array[String] = [STARTER]
+## Cash paid back on load for cars taken out of the garage (shown once by the menu).
+var refunded := 0
 var upgrades := {}   # car id -> {speed, accel, handling, brakes}
 var paints := {}     # car id -> paint index
 var rims := {}       # car id -> rim colour index
@@ -37,15 +42,16 @@ var daily_streak := 0
 var last_mode := "endless"
 var last_env := "day"
 var settings := {"music": 0.8, "sfx": 1.0, "engine": 1.0, "steer_sensitivity": 1.0,
-		"controls": "buttons", "gas": "pedal", "camera": "near", "quality": "high", "units": "kmh",
+		# new players: the on-screen steering wheel, the chase view (gyro stays inverted if they pick it)
+		"controls": "wheel", "gas": "pedal", "camera": "near", "quality": "high", "units": "kmh",
 		"theme": "",   # "" = follow the device until the player picks
-		"skin": "medium", "gyro": "normal", "fps": "off", "popup": "m", "engine_sound": "sport", "safe_gfx": "off"}  # skin tone of the driver's hands in the cockpit view
+		"skin": "medium", "gyro": "invert", "fps": "off", "popup": "m", "engine_sound": "sport", "safe_gfx": "off", "fps_cap": "30"}  # skin tone of the driver's hands in the cockpit view
 
 
 func to_dict() -> Dictionary:
 	return {
 		"version": VERSION, "best_score": best_score, "best_distance": best_distance,
-		"best_by_mode": best_by_mode, "cash": cash, "xp": xp, "total_distance": total_distance,
+		"best_by_mode": best_by_mode, "cash": cash, "turbo_cans": turbo_cans, "xp": xp, "total_distance": total_distance,
 		"total_near_misses": total_near_misses, "total_overtakes": total_overtakes, "runs": runs,
 		"selected_car": selected_car, "plate": plate, "owned_cars": owned_cars, "upgrades": upgrades,
 		"paints": paints, "rims": rims, "owned_paints": owned_paints, "owned_rims": owned_rims,
@@ -53,6 +59,7 @@ func to_dict() -> Dictionary:
 		"liveries": liveries, "owned_liveries": owned_liveries,
 		"missions": missions, "mission_seq": mission_seq, "last_daily": last_daily,
 		"daily_streak": daily_streak, "last_mode": last_mode, "last_env": last_env, "settings": settings,
+		"power_v": 1,
 	}
 
 
@@ -65,6 +72,7 @@ func from_dict(d: Dictionary) -> void:
 			best_by_mode[m] = int((bm as Dictionary).get(m, 0))
 	best_by_mode["endless"] = maxi(best_by_mode["endless"], best_score)
 	cash = maxi(0, int(d.get("cash", 0)))
+	turbo_cans = maxi(0, int(d.get("turbo_cans", 0)))
 	xp = maxi(0, int(d.get("xp", 0)))
 	total_distance = float(d.get("total_distance", 0.0))
 	total_near_misses = int(d.get("total_near_misses", 0))
@@ -73,9 +81,12 @@ func from_dict(d: Dictionary) -> void:
 	selected_car = str(d.get("selected_car", STARTER))
 	plate = clean_plate(str(d.get("plate", "FLOWLINE")))
 	owned_cars.clear()
+	var retired: Array[String] = []
 	for c in d.get("owned_cars", [STARTER]):
 		if CarCatalog.has_player_car(str(c)):
 			owned_cars.append(str(c))
+		elif CarCatalog.RETIRED.has(str(c)):
+			retired.append(str(c))
 	if not owned_cars.has(STARTER):
 		owned_cars.append(STARTER)
 	if not owned_cars.has(selected_car):
@@ -95,6 +106,20 @@ func from_dict(d: Dictionary) -> void:
 				if not ints.has(int(v)):
 					ints.append(int(v))
 			d2[car] = ints
+	# Cars no longer sold: pay back the car and every upgrade bought for it.
+	refunded = 0
+	for id in retired:
+		var car := {"price": CarCatalog.RETIRED[id]}
+		var r: int = CarCatalog.RETIRED[id]
+		var lv: Variant = upgrades.get(id, {})
+		if lv is Dictionary:
+			for cat in (lv as Dictionary).keys():
+				for l in range(1, mini(int(lv[cat]), Progression.MAX_LEVEL) + 1):
+					r += Progression.upgrade_cost(car, l)
+		refunded += r
+		for key in ["upgrades", "paints", "rims", "owned_paints", "owned_rims", "finishes", "owned_finishes", "liveries", "owned_liveries"]:
+			(get(key) as Dictionary).erase(id)
+	cash += refunded
 	for key in ["paints", "rims", "finishes", "liveries"]:
 		var d3: Dictionary = get(key)
 		for car in d3.keys():
@@ -116,6 +141,10 @@ func from_dict(d: Dictionary) -> void:
 		for k in settings:
 			if (s as Dictionary).has(k):
 				settings[k] = s[k] if settings[k] is String else float(s[k])
+	# Build 54: phones ran hot, so every player moves to the cooler 30 fps
+	# once (older saves stored "60" as the default); they can pick 60 again.
+	if not d.has("power_v"):
+		settings["fps_cap"] = "30"
 	# Views that were cut (far, bumper, hood) fall back to the chase view.
 	settings["camera"] = {"far": "near", "bumper": "near", "hood": "near"}.get(settings["camera"], settings["camera"])
 	ensure_missions()
@@ -157,6 +186,8 @@ func load_from_disk() -> bool:
 		ensure_missions()
 		return false
 	from_dict(data)
+	if refunded > 0:   # write the refund now so it is paid once
+		save_to_disk()
 	return true
 
 

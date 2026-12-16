@@ -4,6 +4,9 @@ render_mode cull_back;
 // rails, posts, lamp columns, tunnels). See bend.gdshaderinc.
 #include "res://shaders/bend.gdshaderinc"
 
+// Mipmapped textures (fewer texture reads, no far shimmer); the bias keeps
+// the near road and grass as crisp as the full-size texture looked.
+const float MIP_BIAS = -1.0;
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform bool use_tex = false;     // world-space (triplanar) texture, like the concrete
 uniform sampler2D albedo_tex : source_color, hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -14,8 +17,8 @@ uniform vec4 emission_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float emission_energy = 0.0;
 uniform float dash_period = 0.0;  // > 0: emission only on part of every period along z (light rows)
 uniform float dash_fill = 0.5;
-// Tunnel walls: below tile_top (m) light glazed tiles with joints, a grime
-// band at the foot; above it darker painted concrete. tile_top < 0: off.
+// Tunnel walls: below tile_top (m) light matte panels in one even colour,
+// above it darker painted concrete. tile_top < 0: off.
 uniform float tile_top = -1.0;
 uniform vec4 tile_color : source_color = vec4(0.84, 0.85, 0.83, 1.0);
 uniform float tile_z = 1.2;
@@ -44,25 +47,18 @@ void fragment() {
 		vec3 w = abs(wnrm);
 		w /= (w.x + w.y + w.z);
 		vec3 p = wpos * tex_scale;
-		col *= texture(albedo_tex, p.zy).rgb * w.x + texture(albedo_tex, p.xz).rgb * w.y
-				+ texture(albedo_tex, p.xy).rgb * w.z;
+		col *= texture(albedo_tex, p.zy, MIP_BIAS).rgb * w.x + texture(albedo_tex, p.xz, MIP_BIAS).rgb * w.y
+				+ texture(albedo_tex, p.xy, MIP_BIAS).rgb * w.z;
 	}
 	float rough = roughness_v;
 	if (tile_top > 0.0) {
 		if (wpos.y < tile_top) {
-			// Joints fade out where a tile gets smaller than a few pixels:
-			// thin lines far away would shimmer.
-			float fz = fwidth(wpos.z) / tile_z;
-			float fy = fwidth(wpos.y) / tile_y;
-			float fade = 1.0 - smoothstep(0.04, 0.16, max(fz, fy));
-			float gz = abs(fract(wpos.z / tile_z) - 0.5);
-			float gy = abs(fract(wpos.y / tile_y) - 0.5);
-			float joint = step(0.47, max(gz, gy)) * fade;
-			vec3 t = tile_color.rgb * mix(0.93, 1.03, col.r / max(albedo.r, 0.001));
-			t *= 1.0 - 0.38 * joint;
-			t *= mix(0.5, 1.0, smoothstep(0.05, 0.85, wpos.y));   // road grime
+			// One even colour: matte painted panels (the glazed tiles, each a
+			// different shade with tilted edges, flickered like a mirror).
+			vec3 t = tile_color.rgb * 0.78;
+			t *= mix(0.82, 1.0, smoothstep(0.0, 0.9, wpos.y));   // a little road grime at the foot
 			col = t;
-			rough = 0.32;
+			rough = 0.88;
 		} else {
 			col *= 0.55;
 		}
@@ -74,5 +70,8 @@ void fragment() {
 	if (dash_period > 0.0) {
 		e *= step(fract(wpos.z / dash_period), dash_fill);
 	}
-	EMISSION = emission_color.rgb * e;
+	// Textured surfaces glow with their texture (light bouncing round a lit
+	// tunnel), not as a flat colour.
+	vec3 tex_k = use_tex ? col / max(albedo.rgb, vec3(0.001)) : vec3(1.0);
+	EMISSION = emission_color.rgb * e * tex_k;
 }

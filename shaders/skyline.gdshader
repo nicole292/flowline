@@ -9,6 +9,7 @@ render_mode unshaded, cull_disabled, fog_disabled;
 uniform vec4 tower_color : source_color = vec4(0.55, 0.6, 0.68, 1.0);
 uniform vec4 haze_color : source_color = vec4(0.8, 0.84, 0.9, 1.0);
 uniform float haze = 0.55;
+uniform float amount = 1.0;           // 0 out on the open road .. 1 near a city: towers rise and sink
 uniform float windows = 0.0;          // night: window glow strength
 uniform vec4 window_color : source_color = vec4(1.0, 0.78, 0.45, 1.0);
 const float COLS = 300.0;             // tower slots round the circle
@@ -43,7 +44,7 @@ void fragment() {
 	float downtown = 1.0 - smoothstep(0.08, 0.5, ahead);
 	district = max(district, downtown);
 	float r = hash(c);
-	float h = (10.0 + (70.0 + 80.0 * downtown) * r * r) * district + 4.0 * hash(c + 9.0);
+	float h = ((10.0 + (70.0 + 80.0 * downtown) * r * r) * district + 4.0 * hash(c + 9.0)) * amount;
 	// Narrower towers: each slot has a gap on one side, so slots read as separate blocks.
 	float in_slot = fract(u * COLS);
 	float slim = 0.15 + 0.2 * hash(c + 3.0);

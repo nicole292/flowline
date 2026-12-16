@@ -40,25 +40,25 @@ const ENVS := {
 	# Bright morning (playtest: "more light, more morning"): a strong, slightly
 	# warm sun, a brighter sky fill and a pale, warm haze.
 	"day": {"name": "Daytime", "sky": "res://assets/env/sky.hdr", "u": 0.595, "v": 0.232, "yaw": 150.0,
-		"sky_energy": 1.15, "sun_energy": 2.3, "sun_color": Color(1.0, 0.93, 0.82),
-		"fog": Color(0.84, 0.86, 0.88), "fog_density": 0.0010, "exposure": 1.18, "ambient": 1.35,
-		"trees": Color(0.92, 0.96, 0.86), "lamps": 0.0, "night": false,
-		"sat": 1.16, "contrast": 1.1, "bright": 1.0,
+		"sky_energy": 1.0, "sun_energy": 2.7, "sun_color": Color(1.0, 0.95, 0.88),
+		"fog": Color(0.66, 0.72, 0.8), "fog_density": 0.0007, "exposure": 0.86, "ambient": 0.65,
+		"trees": Color(0.85, 0.92, 0.8), "lamps": 0.0, "night": false,
+		"sat": 1.0, "contrast": 1.0, "bright": 1.0,
 		"skyline": [Color(0.38, 0.44, 0.54), 0.38, 0.0],
-		"car_sky": [Color(0.28, 0.48, 0.9), Color(0.9, 0.92, 0.95), Color(0.07, 0.07, 0.08), 0.95]},
+		"car_sky": [Color(0.28, 0.48, 0.9), Color(0.9, 0.92, 0.95), Color(0.07, 0.07, 0.08), 1.15]},
 	"sunset": {"name": "Golden Hour", "sky": "res://assets/env/sky_sunset.hdr", "u": 0.603, "v": 0.408,
 		"yaw": 25.0, "sky_energy": 1.15, "sun_energy": 2.1, "sun_color": Color(1.0, 0.72, 0.42),
-		"fog": Color(0.80, 0.70, 0.62), "fog_density": 0.0015, "exposure": 1.05, "ambient": 0.9,
+		"fog": Color(0.62, 0.56, 0.52), "fog_density": 0.0009, "exposure": 0.82, "ambient": 0.55,
 		"trees": Color(0.62, 0.58, 0.5), "lamps": 0.0, "night": false,
-		"sat": 1.22, "contrast": 1.12, "bright": 1.0,
+		"sat": 1.1, "contrast": 1.08, "bright": 1.0,
 		"skyline": [Color(0.2, 0.16, 0.18), 0.42, 0.55],
-		"grade": [Color(0.58, 0.49, 0.38), Color(1.0, 0.93, 0.8)],
+		"grade": [Color(0.52, 0.48, 0.43), Color(1.0, 0.95, 0.88)],
 		"car_sky": [Color(0.32, 0.42, 0.68), Color(1.0, 0.72, 0.45), Color(0.07, 0.06, 0.06), 1.0]},
 	"night": {"name": "Night", "sky": "res://assets/env/sky_night.hdr", "u": 0.599, "v": 0.404,
 		"yaw": 110.0, "sky_energy": 0.15, "sun_energy": 0.22, "sun_color": Color(0.62, 0.72, 1.0),
-		"fog": Color(0.035, 0.045, 0.07), "fog_density": 0.0045, "exposure": 1.35, "ambient": 1.1,
-		"trees": Color(0.07, 0.08, 0.1), "lamps": 1.0, "night": true,
-		"sat": 1.15, "contrast": 1.06, "bright": 1.0, "moon": Color(0.34, 0.42, 0.6),
+		"fog": Color(0.035, 0.045, 0.07), "fog_density": 0.0022, "exposure": 1.3, "ambient": 0.8,
+		"trees": Color(0.07, 0.08, 0.1), "lamps": 1.0, "night": true, "wet": 1.0,
+		"sat": 1.0, "contrast": 1.06, "bright": 1.0, "moon": Color(0.34, 0.42, 0.6),
 		"skyline": [Color(0.03, 0.035, 0.05), 0.1, 1.6],
 		"car_sky": [Color(0.02, 0.03, 0.06), Color(0.2, 0.22, 0.3), Color(0.015, 0.015, 0.02), 1.1]},
 }
@@ -73,11 +73,14 @@ var environment: Environment
 var base_saturation := 1.05
 ## How strongly car paint reflects the sky now (tunnels dim it, game.gd).
 var car_reflect := 0.65
+## How strongly car paint and glass mirror the sky (1 = the old, glassy look).
+const SHINE := 0.55
 var shifted_total := 0.0
 var font: Font
 
 var _follow: Array[Node3D] = []
 var _skyline_mat: ShaderMaterial
+var _skyline_node: MeshInstance3D
 var _snapped: Array = []   # [node, period]
 var _chunks: Array[Dictionary] = []
 var _tree_meshes: Array[Mesh] = []
@@ -195,7 +198,8 @@ func _build_environment() -> void:
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_energy = 1.0
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
+	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+	environment.tonemap_white = 8.0
 	environment.tonemap_exposure = 1.0
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.72, 0.78, 0.86)
@@ -203,7 +207,7 @@ func _build_environment() -> void:
 	environment.fog_aerial_perspective = 0.6  # lighter haze: far traffic stays readable
 	environment.fog_sky_affect = 0.0
 	environment.glow_enabled = true
-	environment.glow_intensity = 0.45
+	environment.glow_intensity = 0.18
 	environment.glow_bloom = 0.0
 	environment.glow_hdr_threshold = 1.4
 	environment.adjustment_enabled = true
@@ -221,7 +225,7 @@ func _build_environment() -> void:
 	sun.directional_shadow_max_distance = 60.0
 	sun.directional_shadow_split_1 = 0.25
 	sun.directional_shadow_blend_splits = true  # no visible pop at the 15 m seam
-	sun.shadow_blur = 1.5
+	sun.shadow_blur = 0.8   # a soft edge without the grainy halftone of a wide filter
 	add_child(sun)
 
 
@@ -283,6 +287,7 @@ func _build_skyline() -> void:
 	mi.extra_cull_margin = 100.0
 	add_child(mi)
 	_follow.append(mi)
+	_skyline_node = mi
 
 
 func _build_terrain() -> void:
@@ -366,7 +371,7 @@ func _build_barriers() -> void:
 		xforms.append(Transform3D(Basis.IDENTITY, Vector3(OPP_CENTER - BARRIER_X - 0.14, 0.47, z)))
 		z -= 4.0
 	_add_snapped(post_mesh, xforms, 4.0)
-	# Reflectors on every 12th post (white on the right, like real motorways).
+	# Reflectors on every 6th post (white on the right, like real motorways).
 	var refl := BoxMesh.new()
 	refl.size = Vector3(0.03, 0.09, 0.07)
 	_refl_mat = _bend_mat({"albedo": Color(1, 1, 1), "emission_color": Color(1, 1, 1), "emission_energy": 0.4})
@@ -375,8 +380,8 @@ func _build_barriers() -> void:
 	z = BEHIND
 	while z > -AHEAD:
 		rx.append(Transform3D(Basis.IDENTITY, Vector3(BARRIER_X - 0.11, 0.68, z)))
-		z -= 48.0
-	_add_snapped(refl, rx, 48.0, false)
+		z -= 24.0
+	_add_snapped(refl, rx, 24.0, false)
 
 
 func _add_snapped(mesh: Mesh, xforms: Array[Transform3D], period: float,
@@ -494,12 +499,237 @@ func _build_trees() -> void:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			node.add_child(mmi)
 			mms.append(mmi)
-		_chunks.append({"node": node, "index": -999999, "mms": mms})
+		# City buildings and their pavement (shaders/building.gdshader): one draw per chunk.
+		var bm := MultiMesh.new()
+		bm.transform_format = MultiMesh.TRANSFORM_3D
+		bm.use_custom_data = true
+		bm.mesh = _building_mesh()
+		bm.instance_count = BLD_MAX
+		bm.visible_instance_count = 0
+		var bmi := MultiMeshInstance3D.new()
+		bmi.multimesh = bm
+		bmi.extra_cull_margin = 40.0
+		node.add_child(bmi)
+		# Billboard faces and neon signs: one draw each per city chunk.
+		var signs: Array[MultiMesh] = []
+		for kind in 2:
+			var sm := MultiMesh.new()
+			sm.transform_format = MultiMesh.TRANSFORM_3D
+			sm.use_custom_data = true
+			sm.mesh = _sign_mesh(kind)
+			sm.instance_count = 2 if kind == 0 else 12
+			sm.visible_instance_count = 0
+			var smi := MultiMeshInstance3D.new()
+			smi.multimesh = sm
+			smi.extra_cull_margin = 40.0
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.add_child(smi)
+			signs.append(sm)
+		_chunks.append({"node": node, "index": -999999, "mms": mms, "bld": bm, "signs": signs})
+
+
+const BLD_MAX := 96
+const DISTRICT := 7   ## chunks per district: a district is city or countryside
+
+var _bld_mesh: ArrayMesh
+var _bld_mat: ShaderMaterial
+
+
+## A unit box standing on its base (origin at the bottom centre).
+func _building_mesh() -> ArrayMesh:
+	if _bld_mesh:
+		return _bld_mesh
+	var arr := BoxMesh.new().get_mesh_arrays()
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	for i in v.size():
+		v[i].y += 0.5
+	arr[Mesh.ARRAY_VERTEX] = v
+	_bld_mesh = ArrayMesh.new()
+	_bld_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	_bld_mat = ShaderMaterial.new()
+	_bld_mat.shader = load("res://shaders/building.gdshader")
+	_bld_mat.set_shader_parameter("noise_tex", noise_tex)
+	_bld_mesh.surface_set_material(0, _bld_mat)
+	return _bld_mesh
+
+
+var _sign_meshes: Array[QuadMesh] = []
+var _ad_mats: Array[ShaderMaterial] = []   ## billboard faces and neon signs
+
+
+## Unit quads facing +z for the billboard faces (kind 0) and neon signs (1).
+func _sign_mesh(kind: int) -> QuadMesh:
+	if _sign_meshes.is_empty():
+		for k in 2:
+			var m := ShaderMaterial.new()
+			m.shader = load("res://shaders/sign_board.gdshader" if k == 0 else "res://shaders/sign_neon.gdshader")
+			m.set_shader_parameter("atlas", load("res://assets/env/signs/%s.png" % ("billboards" if k == 0 else "neon")))
+			var q := QuadMesh.new()
+			q.size = Vector2.ONE
+			q.material = m
+			_sign_meshes.append(q)
+			_ad_mats.append(m)
+	return _sign_meshes[kind]
+
+
+## Is this stretch of road (100 m chunk) in a city? Whole districts of
+## DISTRICT chunks are city or countryside. A run starts in the city, heads
+## out onto the open road, and passes through a city only now and then.
+## Harness (--district=city|country): every chunk the same kind, for A/B shots.
+static var district_override := -1
+
+
+static func is_city(index: int) -> bool:
+	if district_override >= 0:
+		return district_override == 1
+	var d := floori(float(index) / DISTRICT)
+	if d == 0 or d == -1:
+		return true
+	# Mostly open road after the start: an odd district is never city, so a
+	# city never runs longer than one district and there is always open road
+	# between two; an even one is city now and then (about 1 in 5 overall).
+	if d < 2 or d % 2 == 1:
+		return false
+	return posmod(hash(d * 104729 + 3), 100) < 40
+
+
+## City chunk: a row of mid-rise blocks close to the road, taller towers
+## behind, all on a paved plaza. Deterministic from the chunk index.
+func _fill_city(chunk: Dictionary, index: int, rng: RandomNumberGenerator, blocked: bool) -> void:
+	var bm: MultiMesh = chunk["bld"]
+	var signs: Array = chunk["signs"]
+	var boards: MultiMesh = signs[0]
+	var neon: MultiMesh = signs[1]
+	boards.visible_instance_count = 0
+	neon.visible_instance_count = 0
+	if blocked or not is_city(index):
+		bm.visible_instance_count = 0
+		return
+	var nb := 0
+	var nn := 0
+	var n := 0
+	var opp_out := -OPP_CENTER + BARRIER_X   # far side of the opposite carriageway
+	for side: float in [1.0, -1.0]:
+		var near := (BARRIER_X + 10.0) if side > 0 else (opp_out + 9.0)
+		# pavement slab under the whole side of the chunk
+		var slab_x := near - 6.0 + 90.0
+		bm.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(Vector3(180.0, 0.16, CHUNK + 0.4)),
+				Vector3(side * slab_x, -0.08, 0.0)))
+		bm.set_instance_custom_data(n, Color(0.0, 2.0, 0.0, 0.0))
+		n += 1
+		for row in 2:
+			var z := -CHUNK * 0.5 + rng.randf_range(0.0, 6.0)
+			var x0 := near if row == 0 else near + 38.0
+			while z < CHUNK * 0.5 - 8.0 and n < BLD_MAX:
+				var w := rng.randf_range(16.0, 32.0)
+				w = minf(w, CHUNK * 0.5 - z)
+				var d := rng.randf_range(16.0, 30.0)
+				var tall := rng.randf()
+				var h := (lerpf(16.0, 55.0, tall * tall) if row == 0 else lerpf(40.0, 140.0, tall * tall))
+				var style := 0.0 if (row == 1 or rng.randf() < 0.45) else 1.0
+				var cx := side * (x0 + d * 0.5 + rng.randf_range(0.0, 4.0))
+				bm.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(Vector3(d, h, w)),
+						Vector3(cx, 0.0, z + w * 0.5)))
+				var bseed := rng.randf()
+				var bhue := rng.randf()
+				bm.set_instance_custom_data(n, Color(bseed, style, bhue, 0.0))
+				n += 1
+				n = _dress_building(bm, n, rng, Vector3(cx, 0.0, z + w * 0.5), Vector3(d, h, w), side,
+						Color(bseed, style, bhue, 0.0), row == 0)
+				# A neon sign on the road-facing wall of about half the front row.
+				if row == 0 and nn < neon.instance_count and h > 14.0 and rng.randf() < 0.55:
+					var sh := rng.randf_range(6.0, minf(h - 5.0, 22.0))
+					var face_x := cx - side * (d * 0.5 + 0.25)
+					if rng.randf() < 0.5:   # flat on the wall
+						var sb := Basis(Vector3.UP, -side * PI * 0.5) * Basis.from_scale(Vector3(10.0, 5.0, 1.0))
+						neon.set_instance_transform(nn, Transform3D(sb, Vector3(face_x, sh, z + w * 0.5)))
+					else:   # a blade sign sticking out of the wall, facing the oncoming driver
+						var sb := Basis.from_scale(Vector3(6.0, 3.0, 1.0))
+						neon.set_instance_transform(nn, Transform3D(sb, Vector3(face_x - side * 3.2, sh, z + w - 1.0)))
+					neon.set_instance_custom_data(nn, Color(float(rng.randi_range(0, 7)), 0, 0, 0))
+					nn += 1
+				z += w + rng.randf_range(3.0, 9.0)
+	# One billboard per chunk on a steel pole, beside the road, turned a
+	# little towards the oncoming driver.
+	if n + 2 <= BLD_MAX:
+		var bside := 1.0 if rng.randf() < 0.6 else -1.0
+		var bx := bside * ((BARRIER_X + 5.5) if bside > 0 else (opp_out + 5.5))
+		var bz := rng.randf_range(-30.0, 30.0)
+		var turn := Basis(Vector3.UP, -bside * 0.3)
+		bm.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(Vector3(0.55, 7.0, 0.55)), Vector3(bx, 0.0, bz)))
+		bm.set_instance_custom_data(n, Color(0.0, 3.0, 0.0, 0.0))
+		n += 1
+		bm.set_instance_transform(n, Transform3D(turn * Basis.IDENTITY.scaled(Vector3(12.8, 6.8, 0.35)), Vector3(bx, 6.6, bz)))
+		bm.set_instance_custom_data(n, Color(0.0, 3.0, 0.0, 0.0))
+		n += 1
+		var face := turn * Basis.IDENTITY.scaled(Vector3(12.0, 6.0, 1.0))
+		boards.set_instance_transform(0, Transform3D(face, Vector3(bx, 10.0, bz) + turn * Vector3(0, 0, 0.19)))
+		boards.set_instance_custom_data(0, Color(float(rng.randi_range(0, 3)), 0, 0, 0))
+		nb = 1
+	bm.visible_instance_count = n
+	boards.visible_instance_count = nb
+	neon.visible_instance_count = nn
+
+
+## Real buildings aren't single boxes: a stepped-back upper part on some
+## towers, a cornice on the stone blocks, plant rooms on the roof, a canopy
+## over some entrances. Extra boxes in the same MultiMesh (no extra draws).
+func _dress_building(bm: MultiMesh, n: int, rng: RandomNumberGenerator, base: Vector3, sz: Vector3,
+		side: float, cust: Color, front: bool) -> int:
+	var d := sz.x
+	var h := sz.y
+	var w := sz.z
+	var tower := cust.g < 0.5
+	var top := h
+	var ground := base
+	# Set-back upper part, its facade carrying on (custom a = 2 + offset).
+	if h > 30.0 and rng.randf() < 0.55 and n < BLD_MAX - 1:
+		var h2 := h * rng.randf_range(0.25, 0.6)
+		var sd := d * rng.randf_range(0.55, 0.75)
+		var sw := w * rng.randf_range(0.55, 0.8)
+		var off := side * (d - sd) * 0.5 * rng.randf_range(0.3, 1.0)   # back from the road
+		bm.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(Vector3(sd, h2, sw)), base + Vector3(off, h, 0)))
+		bm.set_instance_custom_data(n, Color(cust.r, cust.g, cust.b, 2.0 + h))
+		n += 1
+		top = h + h2
+		d = sd
+		w = sw
+		base.x += off
+	# A stone cornice round the top of masonry blocks.
+	if not tower and n < BLD_MAX:
+		bm.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(Vector3(d + 0.7, 0.7, w + 0.7)),
+				base + Vector3(0, top - 0.55, 0)))
+		bm.set_instance_custom_data(n, Color(cust.r, cust.g, cust.b, 1.0))
+		n += 1
+	# Plant rooms and vents on the roof.
+	for k in rng.randi_range(1, 2):
+		if n >= BLD_MAX:
+			break
+		var ps := Vector3(rng.randf_range(3.0, minf(8.0, d * 0.5)), rng.randf_range(1.8, 3.5),
+				rng.randf_range(3.0, minf(8.0, w * 0.5)))
+		var px := rng.randf_range(-0.25, 0.25) * d
+		var pz := rng.randf_range(-0.25, 0.25) * w
+		bm.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(ps), base + Vector3(px, top, pz)))
+		bm.set_instance_custom_data(n, Color(rng.randf(), 1.0, 0.0, 1.0))
+		n += 1
+	# A canopy over the entrance on the road side of some front-row blocks.
+	if front and rng.randf() < 0.45 and n < BLD_MAX:
+		var cw := minf(w * 0.5, 12.0)
+		bm.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 0.3, cw)),
+				Vector3(ground.x - side * (sz.x * 0.5 + 1.2), 4.0, ground.z)))
+		bm.set_instance_custom_data(n, Color(rng.randf(), 1.0, 0.0, 1.0))
+		n += 1
+	return n
 
 
 ## Absolute chunk index -> deterministic forest layout. Trees cluster in
 ## stands with a ragged tree line, the way verges are actually planted.
+## Harness (--bench): what happened this frame, printed with a hitch.
+static var debug_events: PackedStringArray = []
+
+
 func _fill_chunk(chunk: Dictionary, index: int) -> void:
+	debug_events.append("chunk %d %s" % [index, "city" if is_city(index) else "country"])
 	chunk["index"] = index
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(index * 7919 + 17)
@@ -511,6 +741,12 @@ func _fill_chunk(chunk: Dictionary, index: int) -> void:
 	var right_edge := BARRIER_X + 7.0 + rng.randf() * 6.0
 	var left_edge := -OPP_CENTER + BARRIER_X + 6.0 + rng.randf() * 6.0
 	var mms: Array = chunk["mms"]
+	var blocked := false
+	for tn in tunnels:
+		if (index + 1) * CHUNK > float(tn[0]) - 60.0 and index * CHUNK < float(tn[1]) + 60.0:
+			blocked = true
+	var city := is_city(index) and not blocked
+	_fill_city(chunk, index, rng, blocked)
 	for ti in mms.size():
 		var mm: MultiMesh = (mms[ti] as MultiMeshInstance3D).multimesh
 		var tall := _tree_sizes[ti] > 5.0  # firs are tall, the broadleaf is short
@@ -523,10 +759,17 @@ func _fill_chunk(chunk: Dictionary, index: int) -> void:
 			var x := dist if side > 0 else -dist
 			var z := (0.5 - rng.randf()) * CHUNK
 			var u := (index + 0.5) * CHUNK - z
-			for tn in tunnels:  # the tunnel's hill stands here: no trees through it
+			var y := -0.1
+			for tn in tunnels:  # the tunnel's hill: the trees grow on it
 				if u > float(tn[0]) - 60.0 and u < float(tn[1]) + 60.0:
-					b = Basis.IDENTITY.scaled(Vector3.ONE * 0.001)
-			mm.set_instance_transform(i, Transform3D(b, Vector3(x, -0.1, z)))
+					var g := tunnel_ground(x, u, float(tn[0]), float(tn[1]))
+					if g < -0.5:
+						b = Basis.IDENTITY.scaled(Vector3.ONE * 0.001)
+					else:
+						y = maxf(g - 0.3, -0.1)
+			if city:  # paved city blocks instead of forest
+				b = Basis.IDENTITY.scaled(Vector3.ONE * 0.001)
+			mm.set_instance_transform(i, Transform3D(b, Vector3(x, y, z)))
 
 
 # ------------------------------------------------------------------ gantries / bridges
@@ -708,7 +951,7 @@ func apply_env(name: String) -> void:
 	RenderingServer.global_shader_parameter_set("car_sky_top", cs[0])
 	RenderingServer.global_shader_parameter_set("car_sky_horizon", cs[1])
 	RenderingServer.global_shader_parameter_set("car_ground", cs[2])
-	car_reflect = cs[3]
+	car_reflect = cs[3] * SHINE   # player feedback: "too shiny" - calmer, more real reflections
 	RenderingServer.global_shader_parameter_set("car_reflect", car_reflect)
 	RenderingServer.global_shader_parameter_set("car_env", _sky_mat.panorama)
 	RenderingServer.global_shader_parameter_set("car_env_energy", e["sky_energy"] * e.get("car_env", 0.8))
@@ -716,8 +959,8 @@ func apply_env(name: String) -> void:
 	environment.adjustment_saturation = base_saturation
 	environment.adjustment_contrast = e["contrast"]
 	environment.adjustment_brightness = e["bright"]
-	environment.glow_hdr_threshold = 0.9 if is_night else 1.4
-	environment.glow_intensity = 0.8 if is_night else 0.45
+	environment.glow_hdr_threshold = 1.1 if is_night else 1.4
+	environment.glow_intensity = 0.35 if is_night else 0.18
 	var to_sun := Basis.from_euler(environment.sky_rotation) * sky_dir(e["u"], e["v"])
 	sun.look_at_from_position(Vector3.ZERO, -to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.BACK)
 	sun.light_energy = e["sun_energy"]
@@ -728,12 +971,18 @@ func apply_env(name: String) -> void:
 	_base_ambient = environment.ambient_light_energy
 	for m in _road_mats:
 		m.set_shader_parameter("lamps", e["lamps"])
+		m.set_shader_parameter("wetness", e.get("wet", 0.0))
 	_lamp_mat.set_shader_parameter("emission_energy", 6.0 if is_night else 0.0)
 	_refl_mat.set_shader_parameter("emission_energy", 3.0 if is_night else 0.4)
 	for m in _sign_mats:
 		m.emission_energy_multiplier = 0.6 if is_night else 0.0
 	for m in _tree_mats:
 		m.albedo_color = e["trees"]
+	for m in _ad_mats:
+		m.set_shader_parameter("night", 1.0 if is_night else 0.0)
+	if _bld_mat:
+		_bld_mat.set_shader_parameter("night", 1.0 if is_night else 0.0)
+		_bld_mat.set_shader_parameter("sunset", 1.0 if name == "sunset" else 0.0)
 
 
 func set_two_way(on: bool) -> void:
@@ -756,6 +1005,7 @@ func update(player_z: float) -> void:
 		(s[0] as Node3D).position.z = floorf(player_z / period) * period
 	_update_periodic(player_z)
 	_update_tunnels(player_z)
+	_update_skyline(player_z)
 	# Recycle tree chunks to cover [player - AHEAD, player + BEHIND].
 	var abs_z := player_z + shifted_total
 	var first := int(floor(-(abs_z + BEHIND) / CHUNK))
@@ -772,6 +1022,22 @@ func update(player_z: float) -> void:
 		if free.is_empty():
 			break
 		_fill_chunk(free.pop_back(), idx)
+
+
+## The skyline only stands round a city: it rises as the road nears one
+## (from 500 m out) and sinks away behind once the city is left, so the open
+## road has an open horizon.
+func _update_skyline(player_z: float) -> void:
+	var fp := u_of(player_z) / CHUNK
+	var base := floori(fp)
+	var dmin := 99.0
+	for k in range(-6, 7):
+		var idx := base + k
+		if is_city(idx):
+			dmin = minf(dmin, maxf(0.0, maxf(float(idx) - fp, fp - float(idx + 1))))
+	var amount := 1.0 - smoothstep(1.0, 5.0, dmin)
+	_skyline_mat.set_shader_parameter("amount", amount)
+	_skyline_node.visible = amount > 0.005
 
 
 ## Shifts everything by +dz when the player has travelled far.
@@ -851,6 +1117,7 @@ func _update_tunnels(player_z: float) -> void:
 			_tunnels.erase(k)
 	for k in want:
 		if not _tunnels.has(k):
+			debug_events.append("tunnel %d" % int(k))
 			var node := _build_tunnel(float(want[k][1]) - float(want[k][0]))
 			node.position.z = -float(k) - shifted_total
 			_tunnels[k] = node
@@ -865,19 +1132,27 @@ func _tunnel_materials() -> Dictionary:
 					"tile_top": 3.6, "tile_color": Color(0.86, 0.87, 0.85)}),
 			"led": _bend_mat({"albedo": Color(1.0, 0.97, 0.9), "emission_color": Color(1.0, 0.95, 0.86),
 					"emission_energy": 6.0, "dash_period": 3.0, "dash_fill": 0.8}),
-			"fan": _bend_mat({"albedo": Color(0.3, 0.31, 0.33), "metallic_v": 0.7, "roughness_v": 0.4}),
+			"fan": _bend_mat({"albedo": Color(0.55, 0.56, 0.58), "metallic_v": 0.3, "roughness_v": 0.45,
+					"emission_color": Color(1.0, 0.92, 0.8), "emission_energy": 0.12}),
 			"sign": _bend_mat({"albedo": Color(0.05, 0.6, 0.25), "emission_color": Color(0.1, 1.0, 0.4),
 					"emission_energy": 3.0}),
 			"reflector": _bend_mat({"albedo": Color(1.0, 0.6, 0.1), "emission_color": Color(1.0, 0.55, 0.1),
 					"emission_energy": 4.0, "dash_period": 5.0, "dash_fill": 0.04}),
 			"band": _bend_mat({"albedo": Color(0.85, 0.6, 0.1), "roughness_v": 0.5,
 					"emission_color": Color(0.85, 0.6, 0.1), "emission_energy": 0.15}),
-			"ceiling": _bend_mat({"albedo": Color(0.08, 0.08, 0.085), "roughness_v": 0.9}),
+			# Bare concrete slab, sooted dark grey: reads as a real ceiling, not a black void.
+			"ceiling": _bend_mat({"albedo": Color(0.3, 0.3, 0.3), "use_tex": true,
+					"albedo_tex": _tex("concrete_albedo"), "tex_scale": 0.25, "roughness_v": 0.92,
+					"emission_color": Color(1.0, 0.92, 0.8), "emission_energy": 0.22}),
+			"walkway": _bend_mat({"albedo": Color(0.5, 0.5, 0.48), "use_tex": true,
+					"albedo_tex": _tex("concrete_albedo"), "tex_scale": 0.6, "roughness_v": 0.9}),
+			"steel": _bend_mat({"albedo": Color(0.55, 0.57, 0.6), "metallic_v": 0.8, "roughness_v": 0.45}),
+			"sos": _bend_mat({"albedo": Color(0.9, 0.35, 0.05), "roughness_v": 0.5,
+					"emission_color": Color(1.0, 0.4, 0.08), "emission_energy": 0.35}),
 			"lamp": _bend_mat({"albedo": Color(1.0, 0.9, 0.75), "emission_color": Color(1.0, 0.84, 0.6),
 					"emission_energy": 5.0, "dash_period": 6.0, "dash_fill": 0.55}),
-			"portal": _concrete_bend(),
-			"rock": _bend_mat({"albedo": Color(0.5, 0.45, 0.39), "use_tex": true,
-					"albedo_tex": _tex("concrete_albedo"), "tex_scale": 0.12, "roughness_v": 0.95}),
+			"portal": _bend_mat({"albedo": Color(0.5, 0.495, 0.48), "use_tex": true,
+					"albedo_tex": _tex("concrete_albedo"), "tex_scale": 0.35, "roughness_v": 0.92}),
 		}
 		var hill := _terrain_mat.duplicate() as ShaderMaterial
 		hill.set_shader_parameter("verge_in", -100.0)   # all grass, no gravel verge
@@ -924,6 +1199,23 @@ static func _commit(build: Callable) -> ArrayMesh:
 	return st.commit()
 
 
+## Ground height at (x across, u along the road) round a tunnel from t0 to
+## t1: the hilltop over it, the grass banks before and after its portals,
+## flat ground beyond them. -1 where nothing may grow (the road in front of
+## the portals and the headwalls).
+func tunnel_ground(x: float, u: float, t0: float, t1: float) -> float:
+	var out_r := BARRIER_X + 0.9
+	var out_l := OPP_CENTER - BARRIER_X - 0.9
+	var cx := (out_l + out_r) * 0.5
+	var hgt := _hill_y(x - cx)
+	if u >= t0 and u <= t1:
+		return hgt
+	if x > out_l - 17.5 and x < out_r + 17.5:
+		return -1.0
+	var d := t0 - u if u < t0 else u - t1
+	return maxf(hgt - d / 1.6, 0.0)
+
+
 ## The ridge over a tunnel: height of the hill dx metres from its crest line.
 func _hill_y(dx: float) -> float:
 	return (TUNNEL_H + 9.0) * pow(1.0 - smoothstep(18.0, 160.0, absf(dx)), 1.3) + 0.4
@@ -963,6 +1255,22 @@ func _make_tunnel_parts() -> void:
 	_tunnel_parts["led"] = [_commit(func(st: SurfaceTool) -> void:
 		for c in [(mid1 + out_r) * 0.5, (out_l + mid0) * 0.5]:
 			_long_box(st, c - 0.2, c + 0.2, h - 0.1, h, SEG, false)), mats["led"], false, "slice"]
+	# Raised service walkways along the outer walls, a handrail on posts above them.
+	_tunnel_parts["walkway"] = [_commit(func(st: SurfaceTool) -> void:
+		_long_box(st, out_r - 0.95, out_r, 0.0, 0.32, SEG, false)
+		_long_box(st, out_l, out_l + 0.95, 0.0, 0.32, SEG, false)), mats["walkway"], false, "slice"]
+	_tunnel_parts["rail"] = [_commit(func(st: SurfaceTool) -> void:
+		for x in [out_r - 0.14, out_l + 0.08]:
+			_long_box(st, x, x + 0.06, 1.25, 1.31, SEG, false)
+			for z in [0.0, -SEG * 0.5]:
+				var b := BoxMesh.new()
+				b.size = Vector3(0.05, 0.95, 0.05)
+				st.append_from(b, 0, Transform3D(Basis.IDENTITY, Vector3(x + 0.03, 0.32 + 0.47, z - 0.5)))
+		# cable trays high on every wall
+		for wall in [[out_r, -1.0], [mid1, 1.0], [mid0, -1.0], [out_l, 1.0]]:
+			var x0: float = wall[0]
+			var x1: float = x0 + float(wall[1]) * 0.35
+			_long_box(st, minf(x0, x1), maxf(x0, x1), h - 2.05, h - 1.95, SEG, false)), mats["steel"], false, "slice"]
 	# Amber reflectors along the kerbs.
 	_tunnel_parts["reflector"] = [_commit(func(st: SurfaceTool) -> void:
 		for x in [out_r - 0.07, mid1 + 0.02, mid0 - 0.07, out_l + 0.02]:
@@ -988,6 +1296,10 @@ func _make_tunnel_parts() -> void:
 				for dz in [-1.5, 1.5]:
 					st.append_from(ring, 0, Transform3D(b, Vector3(c + dx, h - 0.85, -5.0 + dz)))
 				_long_box(st, c + dx - 0.05, c + dx + 0.05, h - 0.45, h, 0.6)), mats["fan"], false, "every6"]
+	# Emergency cabinets (SOS phone, extinguisher) in the outer walls.
+	_tunnel_parts["sos"] = [_commit(func(st: SurfaceTool) -> void:
+		_long_box(st, out_r - 0.12, out_r, 0.9, 2.1, 1.0)
+		_long_box(st, out_l, out_l + 0.12, 0.9, 2.1, 1.0)), mats["sos"], false, "every6"]
 	_tunnel_parts["sign"] = [_commit(func(st: SurfaceTool) -> void:
 		for x in [out_r - 0.06, mid1, mid0 - 0.06, out_l]:
 			_long_box(st, x, x + 0.06, 2.4, 2.8, 0.9)), mats["sign"], false, "every6"]
@@ -1007,23 +1319,115 @@ func _make_tunnel_parts() -> void:
 				st.add_vertex(v)), mats["hill"], true, "slice"]
 	# Portal: a concrete face around both tube mouths, 1.2 m deep, centred on the mouth.
 	_tunnel_parts["portal"] = [_commit(func(st: SurfaceTool) -> void:
+		st.set_smooth_group(-1)   # flat faces: crisp concrete edges, no smeared shading
 		var w0 := out_l - 16.0
 		var w1 := out_r + 16.0
 		_long_box(st, w0, w1, h, h + 4.5, 1.2)        # lintel over both tubes
 		_long_box(st, w0, out_l - 0.8, 0.0, h, 1.2)   # side walls
 		_long_box(st, out_r + 0.8, w1, 0.0, h, 1.2)), mats["portal"], true, "portal"]
-	# Cut rock faces where the road goes into the hill, open over the tubes.
+	# Each end, like a real portal: a tall concrete headwall over both tube
+	# mouths with a parapet just above the hill, wing walls at its sides, and
+	# grass embankments sloping from the hilltop down to the ground (they
+	# were vertical cut faces: from the road they read as a giant flat wall).
+	var hw0 := out_l - 16.0
+	var hw1 := out_r + 16.0
+	var crest := _hill_y(0.0) + 0.3
+	var slope_k := 1.6   # metres out per metre of height: a gentle grass bank
 	for end in ["near", "far"]:
-		_tunnel_parts["rock_" + end] = [_commit(func(st: SurfaceTool) -> void:
+		var sg := 1.0 if end == "near" else -1.0
+		_tunnel_parts["bank_" + end] = [_commit(func(st: SurfaceTool) -> void:
 			for j in xs.size() - 1:
 				var xa := cx + xs[j]
 				var xb := cx + xs[j + 1]
-				var y0 := h + 4.5 if (xb > out_l - 0.8 and xa < out_r + 0.8) else 0.0
-				var q := [Vector3(xa, y0, 0.0), Vector3(xb, y0, 0.0),
-						Vector3(xb, maxf(_hill_y(xs[j + 1]), y0), 0.0), Vector3(xa, maxf(_hill_y(xs[j]), y0), 0.0)]
-				var order := [0, 2, 1, 0, 3, 2] if end == "near" else [0, 1, 2, 0, 2, 3]  # facing out of the hill
+				if xa >= hw0 and xb <= hw1:
+					continue   # the headwall is here
+				if xa < hw0 and xb > hw0:
+					xb = hw0   # run right up to the wing walls, no gap
+				if xa < hw1 and xb > hw1:
+					xa = hw1
+				var ha := _hill_y(xa - cx)
+				var hb := _hill_y(xb - cx)
+				var q := [Vector3(xa, ha, 0.0), Vector3(xb, hb, 0.0),
+						Vector3(xb, 0.0, sg * hb * slope_k), Vector3(xa, 0.0, sg * ha * slope_k)]
+				var order := [0, 1, 2, 0, 2, 3] if end == "near" else [0, 2, 1, 0, 3, 2]  # facing out, up the bank
 				for o in order:
-					st.add_vertex(q[o])), mats["rock"], true, end]
+					st.add_vertex(q[o])), mats["hill"], true, end]
+		_tunnel_parts["head_" + end] = [_commit(func(st: SurfaceTool) -> void:
+			st.set_smooth_group(-1)   # flat faces: crisp concrete edges
+			# headwall above the lintel, up to a parapet over the crest
+			var z0 := 0.6 if end == "near" else -0.6
+			var c := func(x0: float, x1: float, y0: float, y1: float, za: float, zb: float) -> void:
+				var v := [Vector3(x0, y0, za), Vector3(x1, y0, za), Vector3(x1, y1, za), Vector3(x0, y1, za),
+						Vector3(x0, y0, zb), Vector3(x1, y0, zb), Vector3(x1, y1, zb), Vector3(x0, y1, zb)]
+				for f in [[3, 2, 6, 7], [0, 4, 5, 1], [0, 3, 7, 4], [1, 5, 6, 2], [0, 1, 2, 3], [5, 4, 7, 6]]:
+					for qq in [0, 2, 1, 0, 3, 2]:
+						st.add_vertex(v[f[qq]])
+			var zf := sg * 0.6       # flush with the portal's front face
+			var zbk := z0 - sg * 1.6
+			c.call(hw0, hw1, h + 4.5, crest, maxf(zf, zbk), minf(zf, zbk))
+			# a cornice band along the top, standing out a little
+			c.call(hw0 - 0.3, hw1 + 0.3, crest - 0.7, crest, maxf(zf + sg * 0.35, zbk), minf(zf + sg * 0.35, zbk))
+			# rounded top corners on both tube mouths: from the road the
+			# openings read as arches, not square holes
+			var rad := 2.8
+			for mouth in [[out_l, mid0], [mid1, out_r]]:
+				for corner in 2:
+					var xc: float = mouth[corner]
+					var dir := 1.0 if corner == 0 else -1.0   # towards the opening's middle
+					var pts: Array[Vector2] = [Vector2(xc, h)]
+					for k in 9:
+						var a := PI * 0.5 * float(k) / 8.0
+						pts.append(Vector2(xc + dir * rad * (1.0 - cos(a)), h - rad * (1.0 - sin(a))))
+					# fan of triangles from the corner, front and back faces and the curved edge
+					for k in range(1, pts.size() - 1):
+						for zz in [zf, -zf]:
+							var tri := [Vector3(pts[0].x, pts[0].y, zz), Vector3(pts[k].x, pts[k].y, zz),
+									Vector3(pts[k + 1].x, pts[k + 1].y, zz)]
+							for o in [0, 1, 2, 0, 2, 1]:
+								st.add_vertex(tri[o])
+					for k in range(1, pts.size() - 1):
+						var q := [Vector3(pts[k].x, pts[k].y, zf), Vector3(pts[k + 1].x, pts[k + 1].y, zf),
+								Vector3(pts[k + 1].x, pts[k + 1].y, -zf), Vector3(pts[k].x, pts[k].y, -zf)]
+						for o in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:
+							st.add_vertex(q[o])
+			# wing walls: concrete walls along the banks' inner edges, their top
+			# running down with the bank (a 4-sided prism, both sides drawn)
+			for wx in [hw0 - 0.8, hw1]:
+				var hh := _hill_y(wx + 0.4 - cx) + 0.4
+				var zend := zf + sg * (hh - 0.4) * slope_k
+				var yz := [Vector2(zf, 0.0), Vector2(zf, hh), Vector2(zend, 0.9), Vector2(zend, 0.0)]
+				var x01 := [wx, wx + 0.8]
+				var faces := []
+				for k in 4:   # the four long faces round the outline
+					var p0: Vector2 = yz[k]
+					var p1: Vector2 = yz[(k + 1) % 4]
+					faces.append([Vector3(x01[0], p0.y, p0.x), Vector3(x01[0], p1.y, p1.x),
+							Vector3(x01[1], p1.y, p1.x), Vector3(x01[1], p0.y, p0.x)])
+				for xi in 2:   # the two flat sides
+					faces.append([Vector3(x01[xi], yz[0].y, yz[0].x), Vector3(x01[xi], yz[1].y, yz[1].x),
+							Vector3(x01[xi], yz[2].y, yz[2].x), Vector3(x01[xi], yz[3].y, yz[3].x)])
+				for f in faces:
+					for qq in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:
+						st.add_vertex(f[qq])
+			# the dividing wall between the two roads carries on out of the
+			# mouth, full height at the portal and sloping down to the median
+			# barrier (playtest: from outside it read as a thin line)
+			var mz := zf + sg * 24.0
+			var myz := [Vector2(zf, 0.0), Vector2(zf, h), Vector2(zf + sg * 3.0, h), Vector2(mz, 1.15), Vector2(mz, 0.0)]
+			var mx := [mid0 - 0.15, mid1 + 0.15]
+			var mfaces := []
+			for k in myz.size():
+				var p0: Vector2 = myz[k]
+				var p1: Vector2 = myz[(k + 1) % myz.size()]
+				mfaces.append([Vector3(mx[0], p0.y, p0.x), Vector3(mx[0], p1.y, p1.x),
+						Vector3(mx[1], p1.y, p1.x), Vector3(mx[1], p0.y, p0.x)])
+			for xi in 2:   # the flat sides facing each road: a fan from the foot at the portal
+				for k in range(1, myz.size() - 1):
+					mfaces.append([Vector3(mx[xi], myz[0].y, myz[0].x), Vector3(mx[xi], myz[k].y, myz[k].x),
+							Vector3(mx[xi], myz[k + 1].y, myz[k + 1].x), Vector3(mx[xi], myz[k + 1].y, myz[k + 1].x)])
+			for f in mfaces:
+				for qq in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:
+					st.add_vertex(f[qq])), mats["portal"], true, end]
 
 
 ## A twin-tube tunnel through a grassy hill: one tube per carriageway, lamp

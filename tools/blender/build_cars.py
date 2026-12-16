@@ -267,6 +267,7 @@ def materials_for(paint):
         "Gold": make_material("Gold", (0.85, 0.58, 0.16), 1.0, 0.25),
         "Dash": make_material("Dash", (0.03, 0.03, 0.034), 0.0, 0.8),
         "Leather": make_material("Leather", (0.025, 0.025, 0.027), 0.0, 0.55),
+        "Cognac": make_material("Cognac", (0.32, 0.13, 0.05), 0.0, 0.5),
         "Glove": make_material("Glove", (0.26, 0.16, 0.09), 0.0, 0.65),
         "Dial": make_material("Dial", (0.015, 0.015, 0.02), 0.0, 0.3, emit=(0.15, 0.45, 0.8), emit_str=0.4),
         "Screen": make_material("Screen", (0.01, 0.015, 0.02), 0.0, 0.08, emit=(0.06, 0.14, 0.24), emit_str=0.35),
@@ -276,16 +277,17 @@ def materials_for(paint):
         "Skin": make_material("Skin", (0.62, 0.43, 0.33), 0.0, 0.5),
         "Alu": make_material("Alu", (0.62, 0.63, 0.66), 1.0, 0.32),
         "ScreenUI": make_material("ScreenUI", (0.05, 0.25, 0.45), 0.0, 0.2, emit=(0.2, 0.55, 1.0), emit_str=0.9),
-        "Stitch": make_material("Stitch", (0.55, 0.12, 0.06), 0.0, 0.7),
+        "Stitch": make_material("Stitch", (0.20, 0.08, 0.04), 0.0, 0.8),
         "LampGreen": make_material("LampGreen", (0.05, 0.5, 0.15), 0.0, 0.3, emit=(0.1, 1.0, 0.3), emit_str=1.2),
         "LampAmber": make_material("LampAmber", (0.6, 0.35, 0.02), 0.0, 0.3, emit=(1.0, 0.6, 0.05), emit_str=1.2),
         "SideMirror": make_material("SideMirror", (0.8, 0.82, 0.85), 1.0, 0.03),
+        "Ambient": make_material("Ambient", (0.05, 0.2, 0.4), 0.0, 0.3, emit=(0.2, 0.6, 1.0), emit_str=2.0),
     }
 
 
 MAT_ORDER = ["Paint", "Glass", "Trim", "Chrome", "Tire", "Rim", "Headlight", "Taillight",
              "TailLens", "Plate", "Gloss", "Caliper", "Suit", "Accent", "Cracked", "Livery", "SirenRed",
-             "SirenBlue", "Gold", "Dash", "Leather", "Glove", "Dial", "Screen", "Headliner", "Mirror", "Shield", "Skin", "Alu", "ScreenUI", "Stitch", "LampGreen", "LampAmber", "SideMirror"]
+             "SirenBlue", "Gold", "Dash", "Leather", "Cognac", "Glove", "Dial", "Screen", "Headliner", "Mirror", "Shield", "Skin", "Alu", "ScreenUI", "Stitch", "LampGreen", "LampAmber", "SideMirror", "Ambient"]
 
 
 def shield_material():
@@ -1574,8 +1576,6 @@ def build_rider_real(sp, mats):
             return "Paint"
         if bone.startswith("upperleg02") and out > 0.45:
             return "Paint"  # stripe down the outer thigh
-        if bone.startswith(("spine03", "spine04")) and abs(n.x) > 0.7:
-            return "Accent"  # white flanks
         return "Suit"
     body = human_object("Rider", verts, faces, dom, mats, leathers,
                         inflate=lambda b: 0.005 if b.startswith(HAND_BONES) else 0.016)
@@ -1589,12 +1589,32 @@ def build_rider_real(sp, mats):
     ellipsoid(mb, (hx, hy + 0.09, hz - 0.075), (0.105, 0.075, 0.06), "Paint")      # chin bar
     ellipsoid(mb, (hx, hy + 0.1, hz + 0.008), (0.113, 0.07, 0.052), "Glass")        # visor
     ellipsoid(mb, (hx, hy - 0.005, hz - 0.12), (0.105, 0.115, 0.035), "Trim")       # neck roll
-    ellipsoid(mb, (hx, hy - 0.02, hz + 0.02), (0.14, 0.12, 0.02), "Accent")         # stripe
+    ellipsoid(mb, (hx, hy - 0.02, hz + 0.02), (0.14, 0.12, 0.02), "Gloss")          # stripe
     if sport:
         mb.box((hx, hy - 0.15, hz + 0.06), (0.11, 0.06, 0.02), "Paint", rot=Matrix.Rotation(-0.35, 3, "X"))
     for s in sx:
         k = joints["lowerleg01." + s]
         mb.box((k.x + sx[s] * 0.065, k.y + 0.02, k.z), (0.015, 0.09, 0.05), "Accent")  # knee slider
+        # race boots over the bare foot shape: a smooth shell round the foot, a
+        # shaft up the shin, a light toe slider on the outside
+        fd = Vector(spec["foot_dir"]).normalized()
+        tilt = math.atan2(fd.z, fd.y)
+        foot = [v for v, b in zip(verts, dom) if b.startswith(("foot", "toe")) and b.endswith("." + s)]
+        if foot:
+            fc = sum(foot, Vector()) / len(foot)
+            rot = Matrix.Rotation(tilt, 3, "X")
+            loc = [rot.inverted() @ (v - fc) for v in foot]
+            rx = max(abs(p.x) for p in loc) + 0.014
+            ry = max(abs(p.y) for p in loc) + 0.016
+            rz = max(abs(p.z) for p in loc) + 0.014
+            ellipsoid(mb, fc, (rx, ry, rz), "Gloss", tilt=tilt)
+            toe = fc + rot @ Vector((sx[s] * rx * 0.75, ry * 0.55, -rz * 0.15))
+            ellipsoid(mb, toe, (0.008, 0.03, 0.014), "Accent", tilt=tilt)
+            a = joints["foot." + s]
+            leg = (k - a)
+            shaft_c = a + leg * 0.22
+            ellipsoid(mb, shaft_c, (0.056, 0.058, leg.length * 0.26), "Gloss",
+                      tilt=math.atan2(-leg.y, leg.z) if leg.z > 0 else 0.0)
     gear = mb.build("RiderGear", mats)
     return [body, gear]
 
@@ -1756,15 +1776,27 @@ def empty(name, loc, parent=None):
     return e
 
 
-def rim_torus(mb, R, rr_of, mat_of, flat=-0.155, segs=72, ring=12):
-    """Steering rim around the local Y axis, flat-bottomed, thicker where gripped."""
+def rim_torus(mb, R, rr_of, mat_of, flat=-0.155, segs=72, ring=12, top=None, sq=2.0, zs=1.0, gap=None):
+    """Steering rim around the local Y axis, thicker where gripped. `flat` /
+    `top` cut the bottom / top straight, `sq` > 2 squares the outline off
+    (superellipse), `zs` squashes it, and `gap` (half-angle round the top)
+    leaves the top open like a yoke, its ends capped."""
     rings = []
-    for i in range(segs):
+    for i in range(segs + (1 if gap else 0)):
         th = 2 * math.pi * i / segs
-        c = Vector((R * math.cos(th), 0, R * math.sin(th)))
+        if gap:   # spread the segments over the part that exists
+            a0 = math.pi / 2 + gap
+            th = a0 + (2 * math.pi - 2 * gap) * i / segs
+        co, si = math.cos(th), math.sin(th)
+        e = 2.0 / sq
+        c = Vector((R * math.copysign(abs(co) ** e, co), 0, R * zs * math.copysign(abs(si) ** e, si)))
+        radial = Vector((math.copysign(abs(co) ** (2 - e), co), 0, math.copysign(abs(si) ** (2 - e), si) / zs)).normalized()
         if c.z < flat:
             c.z = flat
-        radial = Vector((math.cos(th), 0, math.sin(th))) if c.z > flat else Vector((0, 0, -1))
+            radial = Vector((0, 0, -1))
+        if top is not None and c.z > top:
+            c.z = top
+            radial = Vector((0, 0, 1))
         rr = rr_of(th)
         ring_v = []
         for k in range(ring):
@@ -1772,9 +1804,14 @@ def rim_torus(mb, R, rr_of, mat_of, flat=-0.155, segs=72, ring=12):
             p = c + radial * (rr * math.cos(ph)) + Vector((0, 1, 0)) * (rr * 1.15 * math.sin(ph))
             ring_v.append(mb.v(p))
         rings.append((ring_v, mat_of(th)))
+    if gap:   # round caps on the open ends
+        for k in (0, -1):
+            th = a0 if k == 0 else a0 + 2 * math.pi - 2 * gap
+            p = sum((mb.verts[v] for v in rings[k][0]), Vector()) / ring
+            ellipsoid(mb, tuple(p), (rr_of(th),) * 3, rings[k][1], segs=12, rings=6)
     for i in range(segs):
         a, mat = rings[i]
-        b, _ = rings[(i + 1) % segs]
+        b, _ = rings[(i + 1) % len(rings)]
         for k in range(ring):
             n = (k + 1) % ring
             mb.f([a[k], b[k], b[n], a[n]], mat)
@@ -1837,15 +1874,18 @@ def _vent(mb, c, r, tip):
     xform_since(mb, s, tip @ Matrix.Rotation(-math.pi / 2, 3, "Z"), c)
 
 
-def _cabin_details(mb, cx):
+def _cabin_details(mb, cx, root):
     """What makes it read as the inside of a real car: brushed trim, vents,
     a lit infotainment screen, climate knobs, door cards and wing mirrors."""
     face_tip = Matrix.Rotation(math.radians(-17), 3, "X")
     # Brushed metal strip across the dash face, broken by the wheel's column.
     for x0, x1 in ((-0.82, -0.08), (0.08, 1.56)):
         mb.box(((x0 + x1) / 2, 0.598, -0.445), (x1 - x0, 0.012, 0.016), "Alu")
+    # Cognac leather band across the lower dash face and the door cards.
+    for x0, x1 in ((-0.82, -0.10), (0.10, 1.56)):
+        mb.box(((x0 + x1) / 2, 0.596, -0.53), (x1 - x0, 0.012, 0.09), "Cognac")
     # Contrast stitching along the top edge of the dash face.
-    tube(mb, (-0.82, 0.612, -0.352), (1.56, 0.612, -0.352), 0.0025, "Stitch", segs=5)
+    tube(mb, (-0.82, 0.606, -0.356), (1.56, 0.606, -0.356), 0.0011, "Stitch", segs=5)
     # Round vents at each end, twin slim vents under the centre screen.
     _vent(mb, (-0.6, 0.6, -0.395), 0.045, Matrix.Identity(3))
     _vent(mb, (1.34, 0.6, -0.395), 0.045, Matrix.Identity(3))
@@ -1854,15 +1894,8 @@ def _cabin_details(mb, cx):
         mb.box((x, 0.59, -0.39), (0.108, 0.006, 0.026), "Trim")
         for k in range(3):
             mb.box((x, 0.586, -0.401 + k * 0.011), (0.104, 0.004, 0.003), "Dash")
-    # Infotainment: a map with a route on the left, three tiles on the right.
-    s = len(mb.verts)
-    mb.box((-0.045, 0, 0.0), (0.14, 0.002, 0.115), "ScreenUI")
-    mb.box((-0.06, -0.001, -0.01), (0.012, 0.002, 0.09), "Glove")
-    mb.box((-0.03, -0.001, 0.03), (0.07, 0.002, 0.01), "Glove")
-    for k in range(3):
-        mb.box((0.075, 0, 0.035 - k * 0.037), (0.085, 0.002, 0.028), "ScreenUI")
-        mb.box((0.06, -0.001, 0.035 - k * 0.037), (0.04, 0.002, 0.006), "Accent")
-    xform_since(mb, s, Matrix.Rotation(-0.35, 3, "X"), (cx, 0.7265, -0.269))
+    # Infotainment screen: the game draws a live map on it.
+    screen_empty("Nav_C", (cx, 0.7265, -0.269), (0.24, 0.13), root)
     # Climate panel: two knobs with a row of buttons between them.
     mb.box((cx, 0.596, -0.47), (0.26, 0.012, 0.07), "Gloss")
     for x in (cx - 0.095, cx + 0.095):
@@ -1876,75 +1909,269 @@ def _cabin_details(mb, cx):
     mb.box((cx + 0.62, 0.597, -0.5), (0.5, 0.006, 0.004), "Trim")
     # Door cards: armrest, chrome handle, speaker grille, window frame.
     for side, x in ((-1, -0.70), (1, 1.44)):
-        mb.box((x, 0.25, -0.45), (0.06, 0.7, 0.05), "Leather")
+        mb.box((x, 0.25, -0.45), (0.06, 0.7, 0.05), "Cognac")
+        mb.box((x - side * 0.005, 0.30, -0.55), (0.05, 0.55, 0.13), "Cognac")   # door insert
         mb.box((x + side * 0.03, 0.55, -0.37), (0.1, 0.8, 0.03), "Dash")  # window sill
         mb.box((x - side * 0.03, 0.47, -0.36), (0.01, 0.13, 0.035), "Alu")
         mb.box((x - side * 0.035, 0.3, -0.6), (0.01, 0.2, 0.12), "Trim")
         tube(mb, (x - side * 0.02, 0.62, -0.40), (x - side * 0.04, 0.95, -0.38), 0.025, "Headliner")
-        # Wing mirror outside the side glass: arm, body-coloured shell, glass.
-        mx = x + side * 0.2
-        # Mounted on the door at the foot of the A-pillar, glass at about
-        # eye level (it sat low, behind the on-screen controls).
-        tube(mb, (x + side * 0.05, 0.9, -0.34), (mx + side * 0.07, 0.92, -0.18), 0.022, "Paint")
+        # Wing mirror outside the side glass, as on a real car: a black
+        # triangular sail in the front corner of the window, a short wide
+        # body-coloured arm, and a rounded-rectangle housing whose glass
+        # sits in a thin black bezel. Glass at about eye level (lower, it
+        # hid behind the on-screen controls).
+        xa, xb = sorted((x + side * 0.015, x + side * 0.045))
+        extrude_x(mb, [(0.80, -0.37), (1.0, -0.37), (0.98, -0.20), (0.90, -0.22)], xa, xb, "Gloss", 1)
+        gc = Vector((x + side * 0.215, 0.9, -0.13))
+        for dy in (-0.014, 0.014):   # the arm: short and flat, from the sail to the housing
+            tube(mb, (x + side * 0.03, 0.93 + dy, -0.235), (gc.x - side * 0.08, 0.925 + dy, -0.19), 0.018,
+                 "Paint", r2=0.016, segs=12)
         # Housing and glass, turned towards the driver like a real wing
         # mirror: the glass faces halfway between the driver's eye and
         # straight back, so it shows the traffic behind on that side.
-        gc = Vector((mx + side * 0.14, 0.9, -0.13))
         to_eye = (-gc).normalized()
         n = (Vector((to_eye.x, to_eye.y, 0.0)).normalized() + Vector((0.0, -1.0, 0.0))).normalized()
         turn = math.atan2(n.x, -n.y)   # rotation about Z taking (0,-1) onto n
         s0 = len(mb.verts)
-        ellipsoid(mb, (0.0, 0.04, 0.0), (0.145, 0.05, 0.09), "Paint")
-        ellipsoid(mb, (0.0, -0.012, 0.0), (0.132, 0.006, 0.078), "SideMirror")
+        # shell: deep and squared at the glass, rounding off towards the nose
+        loft(mb, [(-0.004, 0.0, 0.146, 0.09), (0.03, 0.0, 0.15, 0.094), (0.06, 0.002, 0.13, 0.082),
+                  (0.082, 0.004, 0.085, 0.055), (0.09, 0.004, 0.03, 0.02)], "Paint", segs=40, n=4.0)
+        loft(mb, [(-0.011, 0.0, 0.14, 0.085), (-0.003, 0.0, 0.142, 0.087)], "Gloss", segs=40, n=4.5)   # bezel
+        loft(mb, [(-0.013, 0.0, 0.132, 0.078), (-0.008, 0.0, 0.132, 0.078)], "SideMirror", segs=40, n=4.5)
         xform_since(mb, s0, Matrix.Rotation(turn, 3, "Z"), tuple(gc))
     # Tweeter covers at the foot of each A-pillar.
     for x in (-0.66, 1.40):
         ellipsoid(mb, (x, 0.9, -0.36), (0.05, 0.05, 0.025), "Trim")
 
-def build_cockpit_car(mats):
-    root = bpy.data.objects.new("cockpit_car", None)
+# Each player car's own interior (cockpit_<id>.glb). Colours of the grained
+# surfaces (dash, leather, band, headliner) are the values the game shows
+# (cockpit.gd reads them back); the rest are ordinary Blender colours.
+#   wheel:   round | flat (flat-bottomed) | race (flat top and bottom) | yoke
+#   cluster: dials (two round dials) | wide (one long digital display)
+#   trim:    alu (brushed metal) | carbon (dark lacquered weave) | black
+COCKPIT_BASE = dict(
+    dash=(0.045, 0.045, 0.05), leather=(0.06, 0.042, 0.034), band=(0.30, 0.12, 0.045),
+    headliner=(0.26, 0.25, 0.235), stitch=(0.20, 0.08, 0.04), trim="alu", wheel="flat",
+    cluster="dials", dial=(0.15, 0.45, 0.8), accent=(0.86, 0.86, 0.87), ui=(0.2, 0.55, 1.0),
+    marker=(0.75, 0.04, 0.03), ambient=None, leds=False)
+COCKPIT_STYLES = {
+    "car": {},   # Vanta GT, and the fallback for any car without its own
+    "solstice": dict(band=(0.36, 0.02, 0.025), stitch=(0.55, 0.03, 0.03), trim="carbon",
+                     dial=(1.0, 0.12, 0.08), accent=(0.95, 0.25, 0.2), ui=(1.0, 0.22, 0.12),
+                     ambient=(1.0, 0.08, 0.05)),
+    "vortex": dict(dash=(0.06, 0.06, 0.066), band=(0.075, 0.075, 0.08), leather=(0.05, 0.05, 0.055),
+                   stitch=(0.9, 0.32, 0.02), trim="carbon", wheel="race", dial=(1.0, 0.42, 0.04),
+                   accent=(1.0, 0.5, 0.1), ui=(1.0, 0.45, 0.05), marker=(0.95, 0.35, 0.02), leds=True),
+    "zenith": dict(dash=(0.10, 0.10, 0.105), band=(0.62, 0.58, 0.52), leather=(0.30, 0.29, 0.27),
+                   headliner=(0.50, 0.48, 0.45), stitch=(0.45, 0.43, 0.40), trim="alu", wheel="yoke",
+                   cluster="wide", ui=(0.15, 0.85, 1.0), marker=(0.8, 0.8, 0.82), ambient=(0.15, 0.85, 1.0)),
+    "kairos": dict(dash=(0.03, 0.03, 0.034), band=(0.055, 0.055, 0.06), leather=(0.045, 0.045, 0.05),
+                   stitch=(0.95, 0.75, 0.04), trim="carbon", wheel="race", dial=(1.0, 0.78, 0.08),
+                   accent=(1.0, 0.82, 0.1), ui=(1.0, 0.8, 0.1), marker=(1.0, 0.75, 0.02), leds=True),
+    "nyx": dict(dash=(0.025, 0.025, 0.03), band=(0.035, 0.035, 0.042), leather=(0.03, 0.03, 0.034),
+                headliner=(0.05, 0.05, 0.056), stitch=(0.18, 0.12, 0.55), trim="black", wheel="yoke",
+                cluster="wide", ui=(0.5, 0.3, 1.0), marker=(0.45, 0.3, 1.0), ambient=(0.4, 0.22, 1.0)),
+    "aether": dict(band=(0.46, 0.26, 0.11), leather=(0.20, 0.11, 0.05), headliner=(0.42, 0.38, 0.32),
+                   stitch=(0.75, 0.70, 0.60), trim="alu", wheel="round", dial=(0.95, 0.78, 0.5),
+                   accent=(0.95, 0.88, 0.75), ui=(1.0, 0.82, 0.55), marker=(0.85, 0.6, 0.2)),
+    # muscle car: black vinyl and leather with red stitching, a round wheel, old-school amber dials
+    "havoc": dict(dash=(0.035, 0.035, 0.038), band=(0.32, 0.02, 0.02), leather=(0.04, 0.035, 0.035),
+                  stitch=(0.6, 0.03, 0.03), trim="alu", wheel="round", dial=(1.0, 0.55, 0.12),
+                  accent=(0.95, 0.9, 0.85), ui=(1.0, 0.5, 0.1), marker=(0.85, 0.05, 0.03)),
+    # Italian supercar: carbon and black suede, lime stitching and dials, race wheel with shift lights
+    "tempesta": dict(dash=(0.03, 0.03, 0.033), band=(0.30, 0.55, 0.04), leather=(0.035, 0.035, 0.038),
+                     stitch=(0.45, 0.8, 0.08), trim="carbon", wheel="race", dial=(0.55, 1.0, 0.1),
+                     accent=(0.6, 1.0, 0.2), ui=(0.5, 1.0, 0.15), marker=(0.45, 0.85, 0.05),
+                     leds=True, ambient=(0.4, 1.0, 0.1)),
+}
+
+
+def style_cockpit(mats, st):
+    """Recolours the shared materials for one car's interior."""
+    def col(name, c, metal=None, rough=None, emit=None, strength=None):
+        b = mats[name].node_tree.nodes.get("Principled BSDF")
+        b.inputs["Base Color"].default_value = (*c, 1.0)
+        if metal is not None:
+            b.inputs["Metallic"].default_value = metal
+        if rough is not None:
+            b.inputs["Roughness"].default_value = rough
+        if emit:
+            b.inputs["Emission Color"].default_value = (*emit, 1.0)
+            if strength is not None:
+                b.inputs["Emission Strength"].default_value = strength
+    col("Dash", st["dash"])
+    col("Leather", st["leather"])
+    col("Cognac", st["band"])
+    col("Headliner", st["headliner"])
+    col("Stitch", st["stitch"])
+    col("Accent", st["accent"])
+    col("Caliper", st["marker"])
+    col("Dial", tuple(v * 0.1 for v in st["dial"]), emit=st["dial"])
+    col("ScreenUI", tuple(v * 0.25 for v in st["ui"]), emit=st["ui"])
+    if st["ambient"]:
+        col("Ambient", tuple(v * 0.3 for v in st["ambient"]), emit=st["ambient"])
+    if st["trim"] == "carbon":   # dark lacquered weave: deep, glossy, a little metallic
+        col("Alu", (0.035, 0.036, 0.04), metal=0.5, rough=0.18)
+    elif st["trim"] == "black":
+        col("Alu", (0.02, 0.02, 0.022), metal=0.3, rough=0.12)
+
+
+def soften(obj, width):
+    """Rounds every hard edge a little (applied on export): boxes stop looking like boxes."""
+    b = obj.modifiers.new("Soft", "BEVEL")
+    b.width = width
+    b.segments = 2
+    b.limit_method = "ANGLE"
+    b.angle_limit = math.radians(40)
+    b.harden_normals = True
+    obj.data.set_sharp_from_angle(angle=math.radians(40))
+
+
+def _steer_wheel(wb, R, st):
+    """The rim, spokes and boss for the style's wheel shape. The grips are
+    always at quarter to three, R out from the centre."""
+    kind = st["wheel"]
+    grip = lambda th: 0.0165 + 0.004 * max(0.0, math.cos(2 * th)) ** 6
+    marker = lambda th: "Caliper" if abs(th - math.pi / 2) < 0.06 else "Leather"
+    if kind == "yoke":
+        # Open-topped, squared off and squat: grips at the sides, a flat bar below.
+        rim_torus(wb, R, lambda th: 0.019 + 0.003 * max(0.0, math.cos(2 * th)) ** 4,
+                  lambda th: "Caliper" if abs(th - 3 * math.pi / 2) < 0.05 else "Leather",
+                  flat=-0.115, sq=4.0, zs=0.7, gap=math.radians(52), segs=64)
+    elif kind == "race":
+        rim_torus(wb, R, grip, lambda th: "Alu" if math.sin(th) > 0.62 else marker(th),
+                  flat=-0.13, top=0.135, sq=3.2, zs=0.9)
+    elif kind == "round":
+        rim_torus(wb, R, grip, marker, flat=-1.0)
+    else:
+        rim_torus(wb, R, grip, marker)
+    for th in (math.radians(185), math.radians(-5)):  # side spokes, a little below centre
+        d = Vector((math.cos(th), 0, math.sin(th)))
+        wb.box(tuple(d * R * 0.55), (R * 0.75, 0.022, 0.05), "Dash", rot=Matrix.Rotation(-th, 3, "Y"))
+        wb.box(tuple(d * R * 0.55 + Vector((0, -0.012, 0))), (R * 0.5, 0.004, 0.012), "Alu" if kind != "round" else "Chrome",
+               rot=Matrix.Rotation(-th, 3, "Y"))
+    if kind == "round":   # classic: three slim polished spokes and a big boss
+        wb.box((0, 0, -R * 0.55), (0.035, 0.02, R * 0.7), "Chrome")
+        ellipsoid(wb, (0, -0.02, -0.005), (0.085, 0.035, 0.075), "Leather")
+    else:
+        wb.box((0, 0, -R * 0.55), (0.05, 0.022, R * 0.6), "Dash")
+        ellipsoid(wb, (0, -0.02, -0.005), (0.08, 0.035, 0.065), "Dash")    # airbag boss
+    ellipsoid(wb, (0, -0.052, 0.0), (0.02, 0.006, 0.013), "Chrome")     # badge
+    if kind in ("race", "yoke"):
+        # Rotary switches and coloured buttons on the spokes, like a track car.
+        for sx in (-1, 1):
+            for k, m in enumerate(("Caliper", "Accent", "LampGreen")):
+                wb.box((sx * (0.075 + k * 0.022), -0.036, 0.012 - k * 0.004), (0.014, 0.006, 0.014), m)
+            s0 = len(wb.verts)
+            wb.revolve([(0.014, 0.0), (0.014, 0.012), (0.001, 0.012)], 16, "Alu")
+            xform_since(wb, s0, Matrix.Rotation(math.pi / 2, 3, "X"), (sx * 0.09, -0.03, -0.04))
+    if st["leds"]:   # shift lights across the top of the rim
+        for k in range(-5, 6):
+            m = "LampGreen" if abs(k) >= 4 else ("LampAmber" if abs(k) >= 2 else "Taillight")
+            wb.box((k * 0.017, -0.022, 0.118), (0.011, 0.004, 0.008), m)
+        wb.box((0, -0.017, 0.118), (0.2, 0.006, 0.02), "Gloss")
+    for sx in (-1, 1):  # shift paddles
+        wb.box((sx * 0.13, 0.04, 0.02), (0.07, 0.008, 0.035), "Alu" if st["trim"] == "carbon" else "Trim")
+
+
+def screen_empty(name, loc, size, parent):
+    """Marks a display for the game: its centre (just in front of the glass)
+    and its width and height in the empty's x / z scale. The game draws the
+    live picture there (shaders/cockpit_cluster.gdshader, cockpit_nav)."""
+    e = empty(name, loc, parent)
+    e.scale = (size[0], 1.0, size[1])
+    return e
+
+
+def _wide_cluster(mb, root, tip, st):
+    """One long digital display: the game draws the gauges on it."""
+    s0 = len(mb.verts)
+    loft(mb, [(0.0, 0.0, 0.36, 0.072), (0.024, 0.0, 0.36, 0.072)], "Gloss", segs=48, n=9.0)
+    loft(mb, [(-0.0015, 0.0, 0.348, 0.062), (0.001, 0.0, 0.348, 0.062)], "Screen", segs=48, n=9.0)
+    xform_since(mb, s0, tip, (0.05, 0.80, -0.218))
+    mb.box((0.05, 0.86, -0.31), (0.2, 0.06, 0.10), "Dash")   # stem, behind the display
+    screen_empty("Cluster_C", (0.05, 0.796, -0.218), (0.696, 0.124), root)
+
+
+def _roof_lining(mb, cx):
+    """The roof seen from the driver's seat: a moulded fabric lining that
+    curves down to the windscreen header, two sun visors folded up on their
+    hinge rods and clips, an overhead console with map lights between them,
+    and a frameless rear-view mirror on a stem from the glass."""
+    nx, ny = 24, 10
+    x0, x1, y0, y1 = -0.86, 1.60, -0.40, 0.645
+
+    def lz(x, y):
+        u = (x - cx) / 1.25
+        s = clamp01((y - 0.30) / 0.345)
+        return 0.338 + 0.018 * (1 - u * u) - 0.05 * s * s * (3 - 2 * s)
+
+    grid = [[mb.v((lerp(x0, x1, i / nx), lerp(y0, y1, j / ny), lz(lerp(x0, x1, i / nx), lerp(y0, y1, j / ny))))
+             for j in range(ny + 1)] for i in range(nx + 1)]
+    for i in range(nx):
+        for j in range(ny):   # wound to face down, into the cabin
+            mb.f([grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]], "Headliner")
+    # header: the padded edge along the top of the windscreen
+    tube(mb, (x0, 0.625, 0.283), (x1, 0.625, 0.283), 0.026, "Headliner", segs=12)
+    # sun visors, folded up flat under the lining
+    for xc in (-0.22, cx + 0.52):
+        zc = lz(xc, 0.52) - 0.026
+        loft_x(mb, [(0.44, zc, 0.245, 0.012), (0.452, zc, 0.25, 0.015), (0.59, zc, 0.25, 0.015),
+                    (0.60, zc, 0.245, 0.012)], "Headliner", cx=xc, segs=32, n=8.0)
+        mb.box((xc, 0.52, zc - 0.0155), (0.2, 0.085, 0.002), "Trim")      # vanity-mirror cover
+        inner = xc + (0.25 if xc < cx else -0.25)
+        tube(mb, (inner, 0.585, zc + 0.006), (inner + (0.05 if xc < cx else -0.05), 0.585, lz(inner, 0.585) - 0.004),
+             0.007, "Trim", segs=8)                                        # hinge rod into its mount
+        outer = xc - (0.27 if xc < cx else -0.27)
+        mb.box((outer, 0.585, lz(outer, 0.585) - 0.012), (0.03, 0.03, 0.02), "Trim")   # clip
+    # overhead console: two map lights, a row of switches, the SOS button
+    zc = lz(cx, 0.5) - 0.02
+    loft_x(mb, [(0.40, zc + 0.012, 0.13, 0.012), (0.42, zc, 0.135, 0.022), (0.58, zc, 0.135, 0.022),
+                (0.60, zc + 0.012, 0.13, 0.012)], "Dash", cx=cx, segs=32, n=6.0)
+    for sx in (-1, 1):
+        k = len(mb.verts)
+        mb.revolve([(0.024, 0.0), (0.024, 0.003), (0.021, 0.004), (0.001, 0.004)], 24, "Trim")
+        mb.revolve([(0.02, 0.0035), (0.001, 0.005)], 24, "Glass")
+        xform_since(mb, k, Matrix.Rotation(math.pi / 2, 3, "Y"), (cx + sx * 0.07, 0.49, zc - 0.021))
+    for i in range(3):
+        mb.box((cx - 0.025 + i * 0.025, 0.55, zc - 0.023), (0.018, 0.022, 0.004), "Trim")
+    mb.box((cx, 0.43, zc - 0.018), (0.03, 0.012, 0.004), "Trim")
+    # rear-view mirror: rain-sensor cover on the glass, stem, frameless glass
+    mb.box((cx, 0.635, 0.255), (0.1, 0.03, 0.07), "Trim")
+    tube(mb, (cx, 0.625, 0.235), (cx, 0.588, 0.215), 0.009, "Trim", segs=10)
+    s0 = len(mb.verts)
+    loft(mb, [(0.596, 0.0, 0.118, 0.034), (0.585, 0.0, 0.131, 0.041), (0.567, 0.0, 0.13, 0.04)], "Trim",
+         segs=40, n=5.0)
+    loft(mb, [(0.5665, 0.0, 0.128, 0.038), (0.5655, 0.0, 0.128, 0.038)], "Mirror", segs=40, n=5.0)
+    xform_since(mb, s0, Matrix.Identity(3), (cx, 0.0, 0.205))
+
+
+def build_cockpit_car(mats, style="car"):
+    st = dict(COCKPIT_BASE, **COCKPIT_STYLES[style])
+    style_cockpit(mats, st)
+    root = bpy.data.objects.new("cockpit_" + style, None)
     bpy.context.scene.collection.objects.link(root)
     cx = 0.37
     mb = MeshBuilder()
     # Dashboard: one soft-touch moulding across the car, with a stitched seam.
     extrude_x(mb, [(0.62, -0.68), (0.60, -0.52), (0.60, -0.37), (0.65, -0.325), (0.90, -0.34),
                    (1.20, -0.45), (1.24, -0.68)], -0.82, 1.56, "Dash", slices=16)
-    # Instrument cluster, seen through the top of the wheel: a dark face
-    # plate leaning back, two big lit dials (rev counter left, speedometer
-    # right) with tick marks, a small screen between them for gear and speed,
-    # a row of warning lights, and a cowl shading it all. The needles and the
-    # screen text are live, added by the game at the Dial_L / Dial_R /
-    # Cluster_C empties (Cockpit.gd).
+    # Instrument cluster, seen through the top of the wheel: a digital
+    # display leaning back. The gauges on it are live, drawn by the game at
+    # the Cluster_C empty (cockpit.gd).
     tip = Matrix.Rotation(math.radians(-20), 3, "X")
-    mb.box((0, 0.80, -0.32), (0.5, 0.12, 0.13), "Dash")
-    mb.box((0, 0.815, -0.225), (0.48, 0.02, 0.235), "Trim", rot=tip)
-    # Binnacle hood: a rounded lip curling over the dials, like a moulded part.
-    extrude_x(mb, [(0.86, -0.25), (0.84, -0.10), (0.78, -0.062), (0.69, -0.055), (0.635, -0.068),
-                   (0.628, -0.084), (0.645, -0.082), (0.70, -0.075), (0.78, -0.083), (0.82, -0.12),
-                   (0.835, -0.25)], -0.27, 0.27, "Dash", slices=10)
-    for sx in (-1, 1):  # cowl cheeks
-        mb.box((sx * 0.255, 0.77, -0.175), (0.022, 0.16, 0.22), "Dash")
-    R = 0.082
-    for name, x in (("Dial_L", -0.125), ("Dial_R", 0.125)):
+    if st["cluster"] == "wide":
+        _wide_cluster(mb, root, tip, st)
+    else:
+        # A slim floating display: piano-black bezel with rounded corners,
+        # a dark glass face, on a short stem.
         s0 = len(mb.verts)
-        mb.revolve([(R, 0.0), (R, 0.009)], 40, "Chrome")
-        mb.revolve([(R - 0.004, 0.002), (R - 0.02, 0.002)], 40, "Dial")  # lit scale
-        mb.revolve([(R - 0.02, 0.003), (0.001, 0.003)], 40, "Trim")
-        # Tick marks round the lit scale (270 degrees), every 4th one longer.
-        for k in range(19):
-            th = math.radians(-135 + k * 15)
-            ln = 0.016 if k % 3 == 0 else 0.009
-            r = R - 0.006 - ln / 2
-            mb.box((0.004, r * math.sin(th), r * math.cos(th)), (0.002, 0.003, ln), "Accent",
-                   rot=Matrix.Rotation(-th, 3, "X"))
-        mb.revolve([(0.009, 0.006), (0.001, 0.006)], 16, "Chrome")   # needle hub
-        xform_since(mb, s0, tip @ Matrix.Rotation(-math.pi / 2, 3, "Z"), (x, 0.797, -0.222))
-        empty(name, (x, 0.797 - 0.01, -0.222), root)
-    # Centre screen between the dials, and the warning-light row under it.
-    mb.box((0, 0.803, -0.2), (0.095, 0.006, 0.07), "Screen", rot=tip)
-    empty("Cluster_C", (0, 0.795, -0.2), root)
-    for k, m in enumerate(("LampGreen", "LampAmber", "Taillight", "Dial", "LampAmber", "LampGreen")):
-        mb.box((-0.05 + k * 0.02, 0.80, -0.262), (0.009, 0.004, 0.009), m, rot=tip)
+        loft(mb, [(0.0, 0.0, 0.29, 0.098), (0.03, 0.0, 0.29, 0.098)], "Gloss", segs=48, n=9.0)
+        loft(mb, [(-0.0015, 0.0, 0.278, 0.088), (0.001, 0.0, 0.278, 0.088)], "Screen", segs=48, n=9.0)
+        xform_since(mb, s0, tip, (0, 0.80, -0.218))
+        mb.box((0, 0.86, -0.31), (0.16, 0.06, 0.10), "Dash")   # stem, behind the display
+        # A digital instrument display (live gauges drawn by the game).
+        screen_empty("Cluster_C", (0, 0.796, -0.218), (0.556, 0.176), root)
     # Centre screen, vents, console.
     mb.box((cx, 0.74, -0.27), (0.26, 0.012, 0.15), "Trim", rot=Matrix.Rotation(-0.35, 3, "X"))
     mb.box((cx, 0.733, -0.269), (0.24, 0.004, 0.13), "Screen", rot=Matrix.Rotation(-0.35, 3, "X"))
@@ -1957,22 +2184,22 @@ def build_cockpit_car(mats):
     # top of the view is framed by the roof lining with the mirror hanging off it.
     tube(mb, (-0.80, 1.02, -0.42), (-0.68, 0.62, 0.30), 0.055, "Headliner", r2=0.045)
     tube(mb, (1.54, 1.02, -0.42), (1.42, 0.62, 0.30), 0.055, "Headliner", r2=0.045)
-    mb.box((cx, 0.36, 0.33), (2.3, 0.56, 0.04), "Headliner")
-    mb.box((cx, 0.62, 0.30), (2.3, 0.06, 0.06), "Headliner")
-    for x in (-0.2, cx + 0.5):  # sun visors folded up
-        mb.box((x, 0.52, 0.29), (0.5, 0.16, 0.025), "Headliner")
-    tube(mb, (cx, 0.58, 0.31), (cx, 0.58, 0.24), 0.008, "Trim")
-    mb.box((cx, 0.58, 0.205), (0.26, 0.035, 0.075), "Trim")
-    mb.box((cx, 0.561, 0.205), (0.24, 0.004, 0.06), "Mirror")
+    _roof_lining(mb, cx)
     # Bonnet beyond the screen, and the wipers parked at its base.
     loft_x(mb, [(1.22, -0.60, 0.86, 0.06), (1.8, -0.625, 0.88, 0.07), (2.5, -0.68, 0.82, 0.06),
                 (2.85, -0.73, 0.66, 0.04)], "Paint", cx=cx, n=5.0)
     for x in (cx - 0.35, cx + 0.2):
         tube(mb, (x, 1.24, -0.46), (x + 0.42, 1.26, -0.47), 0.008, "Trim", segs=6)
-    _cabin_details(mb, cx)
+    _cabin_details(mb, cx, root)
+    if st["ambient"]:   # thin lit strip along the dash face and into the doors
+        for x0, x1 in ((-0.82, -0.10), (0.10, 1.56)):
+            mb.box(((x0 + x1) / 2, 0.594, -0.478), (x1 - x0, 0.008, 0.005), "Ambient")
+        for x in (-0.70, 1.44):
+            mb.box((x, 0.30, -0.478), (0.064, 0.55, 0.005), "Ambient")
     dash = mb.build("Dash", mats)
     dash.parent = root
     dash.data.set_sharp_from_angle(angle=math.radians(40))
+    soften(dash, 0.005)
     # Steering column, tilted back towards the driver.
     col = empty("SteerColumn", (0, 0.52, -0.24), root)
     col.rotation_euler = (math.radians(22), 0, 0)
@@ -1983,20 +2210,10 @@ def build_cockpit_car(mats):
     cobj.parent = col
     wb = MeshBuilder()
     R = 0.185
-    rim_torus(wb, R, lambda th: 0.0165 + 0.004 * max(0.0, math.cos(2 * th)) ** 6,
-              lambda th: "Caliper" if abs(th - math.pi / 2) < 0.06 else "Leather")
-    for th in (math.radians(185), math.radians(-5)):  # side spokes, a little below centre
-        d = Vector((math.cos(th), 0, math.sin(th)))
-        wb.box(tuple(d * R * 0.55), (R * 0.75, 0.022, 0.05), "Dash", rot=Matrix.Rotation(-th, 3, "Y"))
-        wb.box(tuple(d * R * 0.55 + Vector((0, -0.012, 0))), (R * 0.5, 0.004, 0.012), "Chrome",
-               rot=Matrix.Rotation(-th, 3, "Y"))
-    wb.box((0, 0, -R * 0.55), (0.05, 0.022, R * 0.6), "Dash")
-    ellipsoid(wb, (0, -0.02, -0.005), (0.08, 0.035, 0.065), "Dash")    # airbag boss
-    ellipsoid(wb, (0, -0.052, 0.0), (0.02, 0.006, 0.013), "Chrome")     # badge
-    for sx in (-1, 1):  # shift paddles
-        wb.box((sx * 0.13, 0.04, 0.02), (0.07, 0.008, 0.035), "Trim")
+    _steer_wheel(wb, R, st)
     wheel = wb.build("SteerWheel", mats)
     wheel.parent = col
+    soften(wheel, 0.004)
     # Real hands at quarter to three, fingers wrapped round the rim from the outside.
     sx = {"L": -1.0, "R": 1.0}
     grips = {k: Vector((sx[k] * (R + 0.004), -0.004, 0.02)) for k in sx}
@@ -2057,7 +2274,8 @@ def build_cockpit_bike(mats):
     return root
 
 
-COCKPITS = {"cockpit_car": build_cockpit_car, "cockpit_bike": build_cockpit_bike}
+COCKPITS = {"cockpit_" + k: (lambda mats, k=k: build_cockpit_car(mats, k)) for k in COCKPIT_STYLES}
+COCKPITS["cockpit_bike"] = build_cockpit_bike
 
 
 def main():

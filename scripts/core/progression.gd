@@ -30,14 +30,33 @@ static func stats_for(car: Dictionary, levels: Dictionary) -> Dictionary:
 	s["lat_grip"] = float(base["lat_grip"]) * (1.0 + 0.05 * ha)
 	s["steer_response"] = float(base["steer_response"]) * (1.0 + 0.07 * ha)
 	s["brake_decel"] = float(base["brake_decel"]) * (1.0 + 0.08 * br)
+	# Where full power starts to fall off (higher: keeps pulling at speed, like
+	# an electric motor or a big engine). Always set, so one VehicleModel
+	# reused for another car never keeps the last car's value.
+	s["power_speed"] = float(base.get("power_speed", 26.0))
 	return s
+
+
+## What the garage shows: top speed in km/h and the 0-100 km/h time,
+## measured by running the real driving model.
+static func performance(stats: Dictionary) -> Dictionary:
+	var m := VehicleModel.new()
+	m.configure(stats)
+	m.min_speed = 0.0
+	m.speed = 0.0
+	var t := 0.0
+	while m.speed < 100.0 / 3.6 and t < 30.0:
+		m.step(1.0 / 120.0, 1.0, 0.0, 0.0)
+		t += 1.0 / 120.0
+	return {"top_kmh": int(round(float(stats["top_speed"]) * 3.6)), "zero_100": t}
 
 
 ## 0..1 ratings for the garage bars, against the best possible car.
 static func ratings(stats: Dictionary) -> Dictionary:
 	return {
 		"speed": clampf((float(stats["top_speed"]) - 40.0) / 70.0, 0.05, 1.0),
-		"accel": clampf((float(stats["accel"]) - 5.0) / 12.0, 0.05, 1.0),
+		# acceleration at speed counts too: accel x how long full power lasts
+		"accel": clampf((float(stats["accel"]) * float(stats.get("power_speed", 26.0)) / 26.0 - 5.0) / 30.0, 0.05, 1.0),
 		"handling": clampf((float(stats["lat_max"]) * float(stats["steer_response"]) - 57.5) / 126.5, 0.05, 1.0),
 		"brakes": clampf((float(stats["brake_decel"]) - 9.0) / 18.0, 0.05, 1.0),
 	}

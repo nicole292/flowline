@@ -21,14 +21,14 @@ func test_accelerates_but_never_exceeds_top_speed() -> void:
 	t.check(m.speed > m.top_speed * 0.9, "reaches near top speed within a minute")
 
 
-func test_braking_slows_to_min_speed_not_below() -> void:
+func test_braking_stops_the_car() -> void:
 	var m := _car()
 	m.speed = 50.0
 	m.step(0.1, 0.0, 1.0, 0.0)
 	t.near(m.speed, 50.0 - m.brake_decel * 0.1, 0.01, "brake deceleration")
 	for i in 600:
 		m.step(1.0 / 60.0, 0.0, 1.0, 0.0)
-	t.near(m.speed, m.min_speed, 0.001, "clamped at min speed")
+	t.near(m.speed, 0.0, 0.001, "brakes bring the car to a full stop")
 
 
 func test_steering_direction_and_grip_limit() -> void:
@@ -136,3 +136,34 @@ func test_nitro_beats_top_speed_then_eases_back() -> void:
 	for i in 600:
 		m.step(1.0 / 60.0, 1.0, 0.0, 0.0)
 	t.check(absf(m.speed - m.top_speed) < 0.01, "back to normal top speed")
+
+
+## Battery saver runs the game at 30 fps: the car must drive the same as at 60.
+func _drive_for(fps: float, seconds: float, throttle: float, brake: float, steer: float, start: float) -> VehicleModel:
+	var m := _car()
+	m.speed = start
+	for i in int(round(seconds * fps)):
+		m.step(1.0 / fps, throttle, brake, steer)
+	return m
+
+
+func test_same_driving_at_30_and_60_fps() -> void:
+	var a := _drive_for(30.0, 6.0, 1.0, 0.0, 0.0, 10.0)
+	var b := _drive_for(60.0, 6.0, 1.0, 0.0, 0.0, 10.0)
+	t.near(a.speed, b.speed, b.speed * 0.02, "acceleration over 6 s within 2%")
+	a = _drive_for(30.0, 1.0, 1.0, 0.0, 1.0, 30.0)
+	b = _drive_for(60.0, 1.0, 1.0, 0.0, 1.0, 30.0)
+	t.near(a.x, b.x, absf(b.x) * 0.05 + 0.05, "a 1 s full-lock swerve moves the car the same distance")
+	a = _drive_for(30.0, 6.0, 0.0, 1.0, 0.0, 40.0)
+	b = _drive_for(60.0, 6.0, 0.0, 1.0, 0.0, 40.0)
+	t.near(a.speed, 0.0, 0.001, "30 fps: brakes stop the car")
+	t.near(b.speed, 0.0, 0.001, "60 fps: brakes stop the car")
+
+
+func test_stopped_car_does_not_slide_sideways() -> void:
+	var m := _car()
+	m.speed = 0.0
+	for i in 120:
+		m.step(1.0 / 60.0, 0.0, 1.0, 1.0)   # brake held, full lock
+	t.near(m.x, 0.0, 0.001, "steering while stopped doesn't move the car")
+	t.near(m.heading(), 0.0, 0.001, "nor turn it on the spot")

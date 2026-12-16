@@ -13,6 +13,7 @@ extends Node3D
 ##   --shot-prefix=P   path prefix for screenshots
 ##   --quit-at=S       quit after S seconds
 ##   --bench           print frame time stats on quit
+##   --uncapped        with --bench: V-Sync off, and the renderer's own GPU / CPU times reported
 ##   --seed=N          fixed traffic seed
 ##   --car=id          player car
 ##   --menu            count time (for shots) while in the menu
@@ -20,9 +21,12 @@ extends Node3D
 ##   --paint=N         garage: preview paint swatch N (with --screen=garage)
 ##   --livery=N        garage: PAINT tab, preview livery N (none roof stripes both)
 ##   --finish=N        garage: PAINT tab, preview finish N (gloss metallic matte pearl)
+##   --brake-at=S      brake hard for 4 s from S seconds
 ##   --wreck-at=M      first crash site after M metres (default 900)
 ##   --steer=MODE      buttons (arrows) | wheel | tilt (GYRO) steering
 ##   --no-hud          hide all 2D UI (clean shots for store graphics)
+##   --no-merge        traffic cars keep body, details and mirrors apart (A/B screenshots)
+##   --district=D      city | country: every stretch of road the same kind (A/B screenshots)
 ##   --road-at=M       start M metres into the road plan (bends, tunnels: first tunnel ~2040 m)
 ##   --supersample=K   render 3D at K x the window resolution (store screenshots)
 ##   --no-autopause    keep driving when the window loses focus (recordings)
@@ -53,7 +57,7 @@ const CRASH_TIME := 3.0     ## real seconds from impact to the results (tap skip
 const CHECKPOINT_M := 2000.0
 ## Camera views, in the order the in-game camera button cycles them.
 ## Crushed versions of traffic cars, for crash sites (tools/blender/build_cars.py WRECKS).
-const WRECK_MODELS := {"t_sedan": "t_sedan_wreck", "t_hatch": "t_hatch_wreck", "t_suv": "t_suv_wreck"}
+const WRECK_MODELS := {"tr_solstice": "tr_solstice_wreck", "tr_havoc": "tr_havoc_wreck", "tr_vortex": "tr_vortex_wreck"}
 const CAMERA_VIEWS := ["near", "top", "cockpit"]
 const CAMERA_NAMES := {"near": "CHASE", "top": "TOP", "cockpit": "COCKPIT"}
 
@@ -64,6 +68,7 @@ var hud: Hud
 var menu: MenuUI
 var audio: AudioDirector
 var crash_fx: CrashFx
+var drive_fx: DriveFx   ## skid marks, tyre/exhaust/engine smoke of the player's car
 var player_root: Node3D
 var player_view: CarVisual
 var model := VehicleModel.new()
@@ -88,13 +93,13 @@ var _flash: ColorRect
 var _fx: ColorRect
 var _fx_flow := 0.0
 var _paint_refl := -1.0
+var _street_city := 0.0
 ## Nitro: charge 0..1 filled by near misses; _nitro_t > 0 while a boost burns.
 var _nitro := 0.0
 var _nitro_t := 0.0
-var _nitro_ready_popup := false   # show NITRO READY once the near-miss popup has had its moment
-var _nitro_ready_wait := 0.0
 const NITRO_TIME := 3.2
-const NITRO_PER_PASS := [0.2, 0.3, 0.4]   # near miss, close call, insane (tiers)
+var _turbo_t := 0.0         ## turbo gas left burning (s)
+const TURBO_TIME := 4.0
 var _showroom: MeshInstance3D
 var _fx_time := 0.0
 var _scraping := false
@@ -115,6 +120,8 @@ var _wrecks: Array[Dictionary] = []      # cars knocked aside, animated, no coll
 var _args := {}
 var _shots: Array[float] = []
 var _frame_times: PackedFloat32Array = []
+var _gpu_ms: PackedFloat32Array = []   ## --uncapped: the renderer's GPU and CPU time per frame
+var _cpu_ms: PackedFloat32Array = []
 ## Automatic 3D resolution: slower phones drop render resolution until the
 ## game holds its frame rate (the HUD stays sharp). 1.0 = native.
 var _auto_scale := 1.0
@@ -141,6 +148,20 @@ var _bent: Array = []         ## [node, its straight transform] bent onto the cu
 var _lights_on := false
 var _recent_paints: Array = []
 var _run_time := 0.0
+var _cap_t := 0.0
+## --profile (with --bench): CPU time per game system, summed over the run.
+var _last_events: PackedStringArray = []
+var _prof := {}
+var _prof_t := 0
+var _prof_on := false
+
+
+func _pmark(key: String) -> void:
+	if not _prof_on:
+		return
+	var now := Time.get_ticks_usec()
+	_prof[key] = _prof.get(key, 0) + now - _prof_t
+	_prof_t = now
 
 
 func _ready() -> void:
@@ -151,6 +172,15 @@ func _ready() -> void:
 	# delivered frames unevenly, 8 ms then 25 ms, which read as stutter and
 	# fooled the quality watchdog into lowering the resolution mid-run.)
 	Engine.max_fps = 0
+	# Phone heat: a 90/120 Hz screen let V-Sync run the game at 120 fps, twice
+	# the GPU work of 60. Android is asked to run the panel itself at 60 Hz
+	# (even V-Sync pacing, panel draws less too); iOS has high refresh off in
+	# the project settings. Menus and pause drop to 30 fps (_update_frame_cap).
+	if OS.get_name() == "Android" and Engine.has_singleton("FlowlineDisplay"):
+		Engine.get_singleton("FlowlineDisplay").setRefreshRate(60.0)
+	if _args.has("uncapped"):   # harness: no V-Sync, so frame times are the real work (cost comparisons)
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	# Google Play Age Signals (age assurance laws, e.g. California and Brazil
 	# from January 2027): asks Play once per launch; only where sharing is
 	# mandatory does it request the age signal. Nothing is stored or used -
@@ -188,6 +218,8 @@ func _ready() -> void:
 			save.owned_cars.append(_args["car"])
 		save.selected_car = _args["car"]
 	world = HighwayWorld.new()
+	if _args.has("district"):   # harness: city | country everywhere (A/B screenshots)
+		HighwayWorld.district_override = 1 if _args["district"] == "city" else 0
 	if _args.has("road-at"):
 		world.curve.offset = float(_args["road-at"])
 	add_child(world)
@@ -202,7 +234,6 @@ func _ready() -> void:
 	player_root = Node3D.new()
 	add_child(player_root)
 	player_view = CarVisual.new()
-	player_view.brake_glow = true
 	player_view.persistent_lights = true
 	player_root.add_child(player_view)
 	# Showroom turntable under the car on the home and garage screens.
@@ -239,6 +270,8 @@ func _ready() -> void:
 	audio.exhaust_pop.connect(func(k: float): player_view.exhaust_pop(k))
 	crash_fx = CrashFx.new()
 	add_child(crash_fx)
+	drive_fx = DriveFx.new()
+	add_child(drive_fx)
 
 	var layer := CanvasLayer.new()
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -274,7 +307,7 @@ func _ready() -> void:
 	hud.add_child(_fps_label)
 	hud.pause_pressed.connect(func(): audio.click(); set_paused(true))
 	hud.camera_pressed.connect(func(): audio.click(); _cycle_camera())
-	hud.nitro_pressed.connect(_fire_nitro)
+	hud.turbo_pressed.connect(_fire_turbo)
 	hud.resume_pressed.connect(func(): audio.click(); set_paused(false))
 	hud.popup_size_step.connect(_step_popup_size)
 	hud.restart_pressed.connect(func(): audio.click(); restart())
@@ -326,7 +359,7 @@ func _parse_args() -> void:
 func _setup_input() -> void:
 	var binds := {
 		"steer_left": [KEY_LEFT, KEY_A], "steer_right": [KEY_RIGHT, KEY_D],
-		"brake": [KEY_DOWN, KEY_S, KEY_SPACE], "pause": [KEY_ESCAPE, KEY_P],
+		"brake": [KEY_DOWN, KEY_S, KEY_SPACE], "turbo": [KEY_T], "pause": [KEY_ESCAPE, KEY_P],
 		"gas": [KEY_UP, KEY_W], "horn": [KEY_H], "camera": [KEY_C], "nitro": [KEY_SHIFT, KEY_N],
 	}
 	for action in binds:
@@ -381,7 +414,7 @@ func _apply_quality() -> void:
 	var safe: bool = save.settings.get("safe_gfx", "off") == "on"
 	var high: bool = save.settings.get("quality", "high") == "high" and not safe
 	world.set_quality(high and not _shadows_cut)
-	get_viewport().scaling_3d_scale = (1.0 if high else 0.75) * _auto_scale
+	get_viewport().scaling_3d_scale = (1.0 if high else 0.75) * _auto_scale * _phone_res_scale()
 	# Below native resolution, FSR upscales with edge-aware sharpening instead
 	# of a plain bilinear stretch (Vulkan/Metal only; the web build keeps bilinear).
 	var vp := get_viewport()
@@ -392,6 +425,18 @@ func _apply_quality() -> void:
 		get_viewport().scaling_3d_scale = float(_args["supersample"])
 	cockpit.low_cost = not high or _shadows_cut or _auto_scale < 0.999
 	cockpit.side_mirror_live = not safe
+
+
+## Phone heat: phone screens have 1080-1440 pixel short sides, far more than
+## a 6-inch picture needs while moving fast. The 3D image is drawn at most
+## 1000 pixels tall (iPhone: FSR-sharpened upscale), the HUD stays sharp.
+## 1080p phones draw 7% fewer pixels (no visible softening), 1440p ones about half.
+func _phone_res_scale() -> float:
+	if not (_phone_ui or _args.has("cap")) or _args.has("supersample"):
+		return 1.0
+	var sz := get_window().size
+	var short_side := float(mini(sz.x, sz.y))
+	return clampf(1000.0 / short_side, 0.55, 1.0) if short_side > 0.0 else 1.0
 
 
 ## Watches the frame rate while driving. If over 3 s more than a quarter of
@@ -406,7 +451,7 @@ func _watch_performance(real_dt: float) -> void:
 	# Judged on the AVERAGE frame rate over 3 s: uneven single frames (frame
 	# pacing on 90/120 Hz screens) must never trigger a quality drop.
 	var hz := DisplayServer.screen_get_refresh_rate()
-	var want := clampf(hz if hz > 0.0 else 60.0, 30.0, 60.0)
+	var want := clampf(hz if hz > 0.0 else 60.0, 30.0, float(_drive_cap()))
 	_perf_t += real_dt
 	_perf_frames += 1
 	if _perf_t < 3.0:
@@ -468,7 +513,7 @@ func _show_car(id: String, paint: Color, rim: int, finish := -1, livery := -1) -
 	if _loaded_car != id:
 		player_view.setup(id, paint)
 		_loaded_car = id
-		cockpit.build(player_view.is_bike, player_view.paint_material())
+		cockpit.build(player_view.is_bike, player_view.paint_material(), id)
 	player_view.set_paint(paint)
 	player_view.set_rim(rim)
 	player_view.set_paint_finish(finish if finish >= 0 else save.finish_index(id))
@@ -502,6 +547,7 @@ func _reset_player() -> void:
 
 func _enter_menu() -> void:
 	state = State.MENU
+	RenderingServer.global_shader_parameter_set("car_street", Vector4.ZERO)   # the garage: no street to mirror
 	_mark_driving(false)
 	get_tree().paused = false
 	Engine.time_scale = 1.0
@@ -520,7 +566,7 @@ func _enter_menu() -> void:
 	_show_car(save.selected_car, CarCatalog.paint_for(save.selected_car, save.paint_index(save.selected_car)),
 			save.rim_index(save.selected_car))
 	player_view.set_parked(true)
-	_showroom.visible = true
+	_showroom.visible = false  # no turntable disc under the menu car (removed build 58)
 	menu.visible = true
 	menu.show_screen("home")
 
@@ -529,6 +575,8 @@ func _set_env(e: String) -> void:
 	env = e
 	world.apply_env(e)
 	CarVisual.set_night(world.is_night)
+	CarVisual.set_wet(get_tree(), world.is_night and state != State.MENU)
+	cockpit.set_night(world.is_night)
 
 
 func start_run(m := "endless", e := "day") -> void:
@@ -545,6 +593,7 @@ func start_run(m := "endless", e := "day") -> void:
 	_reset_nitro()
 	state = State.PLAYING
 	_mark_driving(true)
+	CarVisual.set_wet(get_tree(), world.is_night)
 	_show_car(save.selected_car, CarCatalog.paint_for(save.selected_car, save.paint_index(save.selected_car)),
 			save.rim_index(save.selected_car))
 	_reset_player()
@@ -581,6 +630,8 @@ func start_run(m := "endless", e := "day") -> void:
 	audio.bike = player_view.is_bike
 	audio.electric = CarCatalog.player_car(save.selected_car).get("ev", false)
 	player_view.set_parked(false)
+	drive_fx.reset()
+	drive_fx.attach(player_view.rear_wheel_points().size(), player_view.pipe_points().size())
 	hud.set_controls(save.steer_for(save.selected_car), save.settings.get("gas", "pedal") == "auto")
 	audio.start_engine()
 	_horn_on = false
@@ -702,6 +753,7 @@ func _on_spawn(a: TrafficSim.Agent) -> void:
 	var pool: Array = _pools.get(a.type_index, [])
 	var v: CarVisual
 	if pool.is_empty():
+		HighwayWorld.debug_events.append("new traffic car %s" % CarCatalog.TRAFFIC[a.type_index]["id"])
 		v = CarVisual.new()
 		add_child(v)
 		v.setup(CarCatalog.TRAFFIC[a.type_index]["id"], Color.WHITE, true)
@@ -734,6 +786,7 @@ func _next_paint() -> Color:
 ## across the lane with the hazards on, plus cones, debris and smoke.
 func _spawn_wreck_view(a: TrafficSim.Agent) -> void:
 	var id: String = CarCatalog.TRAFFIC[a.type_index]["id"]
+	HighwayWorld.debug_events.append("crash site %s police=%s" % [id, a.police])
 	var v := CarVisual.new()
 	add_child(v)
 	v.setup(id if a.police else WRECK_MODELS.get(id, id), Color(0.92, 0.92, 0.93), true)
@@ -816,11 +869,46 @@ func _warm_up() -> void:
 	cockpit.visible = true
 	crash_fx.impact(hide_at, Color.WHITE, 0.5)
 	# A short tunnel (its hill is 16 m tall, so deeper still), and the lights
-	# a run switches on later (brake glow; headlights in tunnels): the first
+	# a run switches on later (headlights in tunnels): the first
 	# draw of each costs a shader build, a visible stall on some devices.
 	var tunnel := world._build_tunnel(20.0)
 	tunnel.position = hide_at + Vector3(0, -30.0, 0)
 	temp.append(tunnel)
+	# City buildings (a run may start in the countryside and reach the first
+	# city later: a ~130 ms stall there) and the night's wet-road reflections.
+	# Drawn as MultiMeshes, like in the city: on OpenGL a multimesh uses its
+	# own shader version, so a plain mesh here would not build the right one.
+	var warm_meshes: Array[Mesh] = [world._building_mesh(), world._sign_mesh(0), world._sign_mesh(1)]
+	for k in warm_meshes.size():
+		var wm := MultiMesh.new()
+		wm.transform_format = MultiMesh.TRANSFORM_3D
+		wm.use_custom_data = true
+		wm.mesh = warm_meshes[k]
+		wm.instance_count = 1
+		wm.set_instance_transform(0, Transform3D.IDENTITY)
+		wm.set_instance_custom_data(0, Color(0.5, 0.0, 0.5, 0.0))
+		var wmi := MultiMeshInstance3D.new()
+		wmi.multimesh = wm
+		add_child(wmi)
+		wmi.position = hide_at + Vector3(0, 0, 2.0 * k)
+		temp.append(wmi)
+	# Buildings cast sun shadows: their shadow-pass shader version is only
+	# built for a caster inside the shadow range (60 m), so put a small one
+	# just ahead of the camera, under the road where nobody sees it.
+	var sm := MultiMesh.new()
+	sm.transform_format = MultiMesh.TRANSFORM_3D
+	sm.use_custom_data = true
+	sm.mesh = world._building_mesh()
+	sm.instance_count = 1
+	sm.set_instance_transform(0, Transform3D(Basis.IDENTITY.scaled(Vector3(2, 2, 2)), Vector3.ZERO))
+	sm.set_instance_custom_data(0, Color(0.5, 0.0, 0.5, 0.0))
+	var smi := MultiMeshInstance3D.new()
+	smi.multimesh = sm
+	add_child(smi)
+	smi.position = cam.origin + fwd.normalized() * 14.0 + Vector3(0, -5.0 - cam.origin.y, 0)
+	temp.append(smi)
+	var was_wet := CarVisual._wet_on
+	CarVisual.set_wet(get_tree(), true)
 	player_view.set_brake(true)
 	player_view.set_headlights(true)
 	# The player's headlights shine forward from the car, nowhere near these
@@ -869,6 +957,7 @@ func _warm_up() -> void:
 	for ti in _pools:  # a run may have started meanwhile and taken some
 		for v: CarVisual in _pools[ti]:
 			v.visible = false
+	CarVisual.set_wet(get_tree(), was_wet if state != State.PLAYING else (world.is_night))
 	for n in temp:
 		n.queue_free()
 	cockpit.position = Vector3.ZERO
@@ -927,6 +1016,7 @@ func _update_oncoming(dt: float) -> void:
 		var pool: Array = _pools.get(ti, [])
 		var v: CarVisual
 		if pool.is_empty():
+			HighwayWorld.debug_events.append("new oncoming car %s" % CarCatalog.TRAFFIC[ti]["id"])
 			v = CarVisual.new()
 			add_child(v)
 			v.setup(CarCatalog.TRAFFIC[ti]["id"], Color.WHITE, true)
@@ -969,17 +1059,44 @@ func _sync_traffic(dt: float) -> void:
 		v.animate(dt, a.speed, 0.0, 0.0, clampf(a.accel * 0.004, -0.03, 0.02))
 
 
+## Frames per second while driving: 60, or 30 with the "Frame rate: 30" setting.
+func _drive_cap() -> int:
+	return 30 if save.settings.get("fps_cap", "60") == "30" else 60
+
+
+## Phones only (heat and battery): driving at most 60 fps (or 30), menus,
+## garage, pause and results at 30 - they barely move. A cap equal to the
+## screen's own rate is left to V-Sync (no timer, even pacing). PC and the
+## harness are never capped. Rechecked twice a second.
+func _update_frame_cap(dt: float) -> void:
+	_cap_t -= dt
+	if _cap_t > 0.0 or _args.has("uncapped") or not (_phone_ui or _args.has("cap")):
+		return
+	_cap_t = 0.5
+	# Pause and the results screen barely change: 15 fps there.
+	var cap := _drive_cap() if state == State.PLAYING or state == State.CRASHING else (30 if state == State.MENU else 15)
+	var hz := DisplayServer.screen_get_refresh_rate()
+	var want := 0 if hz > 0.0 and cap >= hz - 1.0 else cap
+	if Engine.max_fps != want:
+		Engine.max_fps = want
+
+
 # ------------------------------------------------------------------ main loop
 
 func _process(dt: float) -> void:
 	_run_dt = dt
+	_last_events = HighwayWorld.debug_events.duplicate()   # made last frame: what a long frame did
+	HighwayWorld.debug_events.clear()
+	_prof_on = _args.has("profile") and state == State.PLAYING and _run_time > 2.0
+	_prof_t = Time.get_ticks_usec()
+	_update_frame_cap(dt)
 	if _fps_label.visible:
 		_fps_t += dt
 		_fps_frames += 1
 		_fps_worst = maxf(_fps_worst, dt)
 		if _fps_t >= 1.0:
 			_fps_label.text = "%d FPS   worst %d ms   %s   3D %d%%%s   build %s" % [_fps_frames, int(_fps_worst * 1000.0),
-					RenderingServer.get_current_rendering_method(), int(round(_auto_scale * 100.0)),
+					RenderingServer.get_current_rendering_method(), int(round(get_viewport().scaling_3d_scale * 100.0)),
 					"" if not _shadows_cut else "   no shadows", ProjectSettings.get_setting("application/config/version", "?")]
 			_fps_t = 0.0
 			_fps_frames = 0
@@ -997,6 +1114,9 @@ func _process(dt: float) -> void:
 	# skip the car through another one: long frames are simulated as 50 ms.
 	dt = minf(dt, MAX_STEP_DT)
 	_unbend()
+	_pmark("unbend")
+	CarVisual.view_z = camera.global_position.z
+	CarVisual.view_z_set = true
 	match state:
 		State.MENU:
 			_menu_camera(dt)
@@ -1005,7 +1125,9 @@ func _process(dt: float) -> void:
 			_watch_performance(_run_dt)
 		State.CRASHING:
 			_update_crash(dt)
+	_pmark("other")
 	_bend_scene()
+	_pmark("bend_scene")
 	_dev_harness(dt)
 
 
@@ -1026,6 +1148,7 @@ func _bend_scene() -> void:
 		nodes.append(w["view"])
 	for id in _sites:
 		nodes.append(_sites[id]["node"])
+	_pmark("bend_collect")
 	for n in nodes:
 		if not is_instance_valid(n) or not n.visible:
 			continue
@@ -1050,6 +1173,9 @@ func _menu_camera(dt: float) -> void:
 	if _args.has("lineup"):
 		_lineup_shot()
 		return
+	if _args.has("showcase"):
+		_showcase_shot()
+		return
 	player_view.animate(dt, 0.0, 0.0, 0.0, 0.0)
 	var target := player_root.position
 	var garage: bool = menu.current_screen() == "garage"
@@ -1070,6 +1196,40 @@ func _menu_camera(dt: float) -> void:
 ## Harness (--lineup): every player car in its own colour, two staggered rows
 ## on the road, menu hidden: a group photo for the store and for checking looks.
 var _lineup: Array[CarVisual] = []
+
+## --showcase=ID [--angles=35,150,90] [--cam-dist=M] [--finish=N] [--dirt=0..1]: one player car parked on the
+## road, no UI, the camera at fixed angles round it (degrees from the nose, toward its
+## left side), a new angle every 2 s from t=1: same views before and after a change.
+func _showcase_shot() -> void:
+	if _lineup.is_empty():
+		menu.visible = false
+		player_view.visible = false
+		_showroom.visible = false
+		var sid := str(_args["showcase"])
+		var car := CarVisual.new()
+		player_root.add_child(car)
+		if (sid.begins_with("t_") or sid.begins_with("tr_")):   # traffic models too, as traffic draws them
+			car.setup(sid, Color(0.55, 0.12, 0.1), true)
+		else:
+			var c := CarCatalog.player_car(sid)
+			car.setup(c["id"], c["paint"])
+			car.set_paint_finish(int(_args.get("finish", save.finish_index(c["id"]))))
+		car.set_dirt(float(_args.get("dirt", "0")))
+		car.set_rim(0)
+		car.set_plate("FLOWLINE")
+		car.position = Vector3(-player_root.position.x - 1.8, 0.0, -3.0)   # mid-lane
+		_lineup.append(car)
+	var angles: PackedStringArray = str(_args.get("angles", "35,150,90")).split(",")
+	var k := clampi(int((_run_time - 1.0) / 2.0), 0, angles.size() - 1)
+	var a := deg_to_rad(float(angles[k]))
+	var d := float(_args.get("cam-dist", "6.2"))
+	var centre: Vector3 = _lineup[0].global_position + Vector3(0.0, 0.55, 0.0)
+	var dir := Vector3(-sin(a), 0.0, -cos(a))   # 0: straight ahead of the nose (-Z)
+	camera.global_position = centre + dir * d + Vector3(0.0, d * 0.22, 0.0)
+	camera.look_at(centre)
+	camera.fov = 40.0
+	camera.h_offset = 0.0
+
 
 func _lineup_shot() -> void:
 	if _lineup.is_empty():
@@ -1100,12 +1260,25 @@ func _lineup_shot() -> void:
 		for v in _lineup:
 			max_w = maxf(max_w, v.width)
 			max_l = maxf(max_l, v.length)
-		var lateral := max_w + 1.0    # door-opening gap between neighbours
-		var depth := max_l + 1.4      # walking gap between rows
-		for i in _lineup.size():
-			var row := i / 3
-			var col := float(i % 3) - 1.0
-			_lineup[i].position = Vector3(2.2, 0.0, -3.0) + side * (col * lateral) - fwd * (row * depth)
+		# Three staggered rows of three across the four lanes, parked at an angle:
+		# each row shifted half a bay from the one in front, so every car is seen
+		# whole between and above the cars ahead (the camera stands a little high).
+		# Bays from the real footprints (mirrors included) plus a door-opening gap.
+		var lateral := (max_w + 1.6) / cos(yaw)   # across the road; along the cars' side axis: max_w + 1.6
+		var depth := max_l + 2.6                  # an aisle between the rows
+		var centre := Vector3(-player_root.position.x - 0.6, 0.0, -3.0)   # the middle of the road
+		# Rows of three, then two, two...: the cheaper cars in front, Vanta in the middle.
+		var rows := []
+		var order := [1, 0, 2] + range(3, _lineup.size())
+		while not order.is_empty():
+			var n := 3 if rows.is_empty() else 2
+			rows.append(order.slice(0, n))
+			order = order.slice(n)
+		for r in rows.size():
+			for k in rows[r].size():
+				var i: int = rows[r][k]
+				var x: float = (k - (rows[r].size() - 1) * 0.5 + (0.25 if r % 2 == 1 else -0.25 if r > 0 else 0.0)) * lateral
+				_lineup[i].position = centre + Vector3(x, 0.0, r * depth)
 		# no two footprints may touch (separating-axis test on the parked rectangles)
 		for i in _lineup.size():
 			for j in range(i + 1, _lineup.size()):
@@ -1115,8 +1288,9 @@ func _lineup_shot() -> void:
 				if maxf(gap_side, gap_len) < 0.3:
 					push_error("lineup: %s and %s too close" % [ids[i]["id"], ids[j]["id"]])
 		print("LINEUP %d cars, %.1f m between neighbours, %.1f m between rows" % [_lineup.size(), lateral, depth])
-	camera.global_position = player_root.position + Vector3(-2.0, 2.6, -12.5)
-	camera.look_at(player_root.position + Vector3(4.0, 0.5, 3.2))
+	var c := Vector3(-0.6, 0.0, player_root.position.z - 3.0)
+	camera.global_position = c + Vector3(-2.4, 4.3, -11.0)
+	camera.look_at(c + Vector3(0.4, 0.2, 6.6))
 	camera.fov = 42.0
 	camera.h_offset = 0.0
 
@@ -1136,6 +1310,8 @@ func _input_state() -> Array:
 		brake = ap[1]
 		gas = 1.0
 		hud.external_steer = steer
+	if _args.has("brake-at") and _run_time >= float(_args["brake-at"]) and _run_time < float(_args["brake-at"]) + 4.0:
+		brake = 1.0   # harness: a hard stop (skid marks, smoke, nose dive)
 	steer *= float(save.settings.get("steer_sensitivity", 1.0))
 	return [clampf(steer, -1.0, 1.0), brake, 0.0 if brake > 0.0 else gas]
 
@@ -1155,10 +1331,12 @@ func _apply_camera() -> void:
 	camera.near = 0.12 if _cockpit_on else 0.5
 	camera.lean = 0.0
 	# Bikes are short and low, so the chase view sits a little closer.
-	camera.distance = 4.6 if player_view.is_bike else 6.4
-	camera.height = 1.8 if player_view.is_bike else 2.35
-	camera.look_ahead = 14.0
-	camera.speed_look = 6.0
+	# High enough to see over the car's roof into the lane ahead (the car
+	# hid the next car in your own lane), looking well down the road.
+	camera.distance = 5.0 if player_view.is_bike else 7.4   # a little further back: the car sits higher on screen
+	camera.height = 2.3 if player_view.is_bike else 3.3   # a bit higher: see over the car ahead
+	camera.look_ahead = 16.0   # aimed nearer: the car is not stuck at the very bottom (playtest)
+	camera.speed_look = 8.0
 	if cam == "top":  # high and steep, the car big in the lower third
 		camera.distance = 5.2 if player_view.is_bike else 6.5
 		camera.height = 4.6 if player_view.is_bike else 5.5
@@ -1222,17 +1400,63 @@ func _check_motion(dt: float) -> void:
 		hud.popup("GYRO NOT AVAILABLE HERE", "Switched to the arrow buttons", Color(1.0, 0.75, 0.3), true)
 
 
-## Starts a boost when the charge is full (NITRO button, Shift or N).
+## Clears every boost for a new run (nitro: harness only since build 57; turbo gas).
 func _reset_nitro() -> void:
-	_nitro_ready_popup = false
-	_nitro_ready_wait = 0.0
 	_nitro = 0.0
 	_nitro_t = 0.0
 	model.boost = 0.0
 	camera.boost = 0.0
 	player_view.set_nitro(false)
-	hud.nitro_charge = 0.0
-	hud.nitro_active = false
+	_turbo_t = 0.0
+	model.turbo = 0.0
+	hud.turbo_cans = -1   # no BOOST button on screen (playtest: "remove that boost button")
+	hud.turbo_price = SaveData.TURBO_PRICE
+	hud.turbo_can_buy = save.cash >= SaveData.TURBO_PRICE
+	hud.turbo_active = false
+
+
+## TURBO GAS (GAS button or T): a few seconds of big speed. Uses a can
+## bought earlier if there is one, otherwise buys one right there for
+## TURBO_PRICE from the player's cash.
+func _fire_turbo() -> void:
+	if state != State.PLAYING or get_tree().paused or _turbo_t > 0.0:
+		return
+	var sub := ""
+	if save.turbo_cans > 0:
+		save.turbo_cans -= 1
+		sub = "%d left" % save.turbo_cans if save.turbo_cans > 0 else ""
+	elif save.cash >= SaveData.TURBO_PRICE:
+		save.cash -= SaveData.TURBO_PRICE
+		sub = "-$" + UiTheme.money(SaveData.TURBO_PRICE)
+	else:
+		hud.popup("NOT ENOUGH CASH", "Gas costs $" + UiTheme.money(SaveData.TURBO_PRICE), Color(1.0, 0.45, 0.4))
+		return
+	save.save_to_disk()
+	_turbo_t = TURBO_TIME
+	hud.turbo_can_buy = save.cash >= SaveData.TURBO_PRICE
+	audio.flow_started()
+	camera.kick(0.5, 0.0)
+	_vibrate(60)
+	hud.popup("TURBO GAS", sub, Color(1.0, 0.65, 0.25), true)
+
+
+func _update_turbo(dt: float) -> void:
+	if _args.has("turbo-at") and _run_time >= float(_args["turbo-at"]):
+		_args.erase("turbo-at")   # harness: a free can, burnt at S seconds
+		save.turbo_cans += 1
+		_fire_turbo()
+	# (the T key no longer fires it either: with no button it would spend cash unseen)
+	if _turbo_t > 0.0:
+		_turbo_t = maxf(0.0, _turbo_t - dt)
+	var target := minf(1.0, _turbo_t / 0.6) if _turbo_t > 0.0 else 0.0
+	model.turbo = move_toward(model.turbo, target, dt * 4.0)
+	camera.boost = maxf(model.boost, model.turbo)
+	if _turbo_t > 0.0:
+		player_view.set_nitro(true)
+	elif _nitro_t <= 0.0 and model.turbo <= 0.0 and hud.turbo_active:
+		player_view.set_nitro(false)
+	hud.turbo_active = _turbo_t > 0.0
+	hud.turbo_left = _turbo_t / TURBO_TIME
 
 
 func _fire_nitro() -> void:
@@ -1257,14 +1481,6 @@ func _update_nitro(dt: float, brake: float) -> void:
 		_nitro_t = 0.0 if brake > 0.0 else maxf(0.0, _nitro_t - dt)
 		if _nitro_t <= 0.0:
 			player_view.set_nitro(false)
-	if _nitro_ready_popup:
-		_nitro_ready_wait += dt
-		if _nitro_ready_wait > 0.9:
-			_nitro_ready_popup = false
-			_nitro_ready_wait = 0.0
-			if _nitro >= 1.0:
-				var how := "Tap NITRO" if DisplayServer.is_touchscreen_available() else "Press Shift"
-				hud.popup("NITRO READY", how, Color(0.45, 0.78, 1.0))
 	var burning := _nitro_t > 0.0
 	# Ramp in fast, out over the last half second.
 	var target := minf(1.0, _nitro_t / 0.5) if burning else 0.0
@@ -1272,8 +1488,6 @@ func _update_nitro(dt: float, brake: float) -> void:
 	camera.boost = model.boost
 	if burning:
 		player_view.set_nitro(true)
-	hud.nitro_charge = _nitro
-	hud.nitro_active = burning
 
 
 func _drive(dt: float) -> void:
@@ -1281,9 +1495,11 @@ func _drive(dt: float) -> void:
 	# car was placed but before the camera followed it left the camera 1.2 km
 	# away for one frame (a flash of empty sky every ~20 s, worst at 60 Hz).
 	_maybe_rebase()
+	_pmark("rebase")
 	var inp := _input_state()
 	var throttle: float = inp[2]
 	_update_nitro(dt, inp[1])
+	_update_turbo(dt)
 	model.step(dt, throttle, inp[1], inp[0])
 	_check_motion(dt)
 	_update_horn(dt)
@@ -1304,6 +1520,12 @@ func _drive(dt: float) -> void:
 					Color(1, 0.4, 0.3))
 	player_z -= model.speed * dt
 	model.x -= world.curve.curvature(world.u_of(player_z)) * model.speed * model.speed * CURVE_PUSH * dt
+	# The street the car paint mirrors (shaders/street_refl.gdshaderinc):
+	# buildings in the city, a tree line in the country, fading between.
+	var city_now := 1.0 if HighwayWorld.is_city(int(floor(world.u_of(player_z) / HighwayWorld.CHUNK))) else 0.0
+	_street_city = move_toward(_street_city, city_now, dt * 0.5)
+	RenderingServer.global_shader_parameter_set("car_street", Vector4(HighwayWorld.BARRIER_X + 10.0,
+			HighwayWorld.OPP_CENTER - HighwayWorld.BARRIER_X - 9.0, _street_city, 1.0 if world.is_night else 0.0))
 	# Paint stops mirroring the sky inside tunnels.
 	var refl := world.car_reflect * (1.0 - 0.75 * world.tunnel_t)
 	if absf(refl - _paint_refl) > 0.01:
@@ -1333,9 +1555,10 @@ func _drive(dt: float) -> void:
 		if _time_left <= 0.0:
 			_finish_run("TIME'S UP")
 			return
-
+	_pmark("player_model")
 	var res := sim.update(dt, player_z, model.x, model.speed, player_view.length,
 			player_view.width, score.distance)
+	_pmark("traffic_sim")
 	for a in res["despawned"]:
 		_on_despawn(a)
 	for a in res["spawned"]:
@@ -1352,10 +1575,6 @@ func _drive(dt: float) -> void:
 			camera.kick(0.15 + 0.12 * r["tier"], signf(model.x - ag.x))
 			audio.near_miss(r["tier"], Vector3(ag.x, 0.8, ag.z))
 			_vibrate(12 + 10 * int(r["tier"]))
-			if _nitro_t <= 0.0 and _nitro < 1.0:
-				_nitro = minf(1.0, _nitro + NITRO_PER_PASS[clampi(int(r["tier"]), 0, 2)])
-				if _nitro >= 1.0:
-					_nitro_ready_popup = true
 			if r["flow_started"]:
 				hud.popup("FLOW DRIVE", "All points x2" + ("   ·   car repaired" if r["repaired"] > 0.0 else ""),
 						Hud.FLOW_COL, true)
@@ -1366,9 +1585,25 @@ func _drive(dt: float) -> void:
 	_invuln = maxf(0.0, _invuln - dt)
 	if _invuln <= 0.0:
 		hit = sim.collide(model.x, player_z, player_view.length, player_view.width)
+	_pmark("spawn_score_collide")
 	_update_player_view(dt, inp[1])
+	_pmark("player_view")
+	# Hard braking at speed: black skid marks behind the two back tyres, no
+	# smoke (playtest 2026-12-16: "just the two back wheels"). A nitro shot
+	# from low speed spins the back tyres up: marks and a puff of tyre smoke.
+	var skid := 0.0
+	var tyre_smoke := false
+	if inp[1] > 0.0 and model.speed > 6.0:
+		skid = 1.0
+	elif model.boost > 0.3 and model.speed < 30.0:
+		skid = 0.7
+		tyre_smoke = true
+	drive_fx.update(player_view.rear_wheel_points(), player_view.pipe_points(), player_view.bonnet_point(),
+			skid, tyre_smoke, inp[2] * (1.0 - model.speed / maxf(model.top_speed, 1.0)) * 2.0, score.damage, model.speed)
 	player_view.set_body_visible(not _cockpit_on)
+	_pmark("drive_fx")
 	_sync_traffic(dt)
+	_pmark("traffic_views")
 	_update_oncoming(dt)
 	_update_wrecks(dt)
 	if hit:  # a crash dents the car; the one that wrecks it ends the run
@@ -1376,13 +1611,18 @@ func _drive(dt: float) -> void:
 			_begin_crash(hit)
 		else:
 			_bump(hit)
+	_pmark("oncoming_wrecks")
 	world.update(player_z)
+	_pmark("world")
 	camera.follow(dt, player_root.position, model.speed, model.top_speed, model.long_accel, model.lat_vel)
+	_pmark("camera")
 	audio.update_engine(dt, model.speed, model.top_speed, throttle, _scraping)
+	_pmark("audio")
 	_update_fx(dt)
 	hud.set_values(score.score, score.distance, model.speed, score.flow, score.flow_active, score.streak,
-			audio.gear())
+			audio.gear(), audio.engine_rpm())
 	hud.set_damage(score.damage)
+	_pmark("fx_hud")
 
 
 ## Horn: hold the wheel hub (or H). The car ahead in your lane moves over
@@ -1401,12 +1641,18 @@ func _update_horn(dt: float) -> void:
 func _update_fx(dt: float) -> void:
 	_fx_time += dt
 	_fx_flow = lerpf(_fx_flow, 1.0 if score.flow_active else 0.0, 1.0 - exp(-4.0 * dt))
-	var sf := smoothstep(0.55, 1.0, model.speed / model.top_speed)
+	# Streaks from 55% of top speed or from 180 km/h, whichever comes first.
+	var sf := maxf(smoothstep(0.55, 1.0, model.speed / model.top_speed), smoothstep(50.0, 84.0, model.speed))
 	var m := _fx.material as ShaderMaterial
-	m.set_shader_parameter("speed", sf + 0.6 * model.boost)   # nitro: streaks past full
+	var streaks := sf + 0.6 * maxf(model.boost, model.turbo)   # nitro / turbo: streaks past full
+	# Phone heat: this overlay is a blended pass over every screen pixel. When
+	# both effects are zero it draws fully transparent pixels, so skip it then
+	# (the picture is identical; flow < 0.002 is under 1/255 of opacity).
+	_fx.visible = streaks > 0.0 or _fx_flow > 0.002
+	m.set_shader_parameter("speed", streaks)
 	m.set_shader_parameter("flow", _fx_flow)
 	m.set_shader_parameter("time_s", _fx_time)
-	world.environment.adjustment_saturation = world.base_saturation + 0.15 * _fx_flow
+	world.environment.adjustment_saturation = world.base_saturation + 0.06 * _fx_flow
 
 
 func _vibrate(ms: int) -> void:
@@ -1414,13 +1660,28 @@ func _vibrate(ms: int) -> void:
 		Input.vibrate_handheld(ms)
 
 
+var _signal_dir := 0      ## player's turn signal side (-1 left, 1 right)
+var _signal_t := 0.0      ## seconds it keeps blinking after the steer
+const VIEW_YAW := 0.55   ## how far the car visibly turns into a lane change
+
+
 func _update_player_view(dt: float, brake: float) -> void:
 	# Whole transform, never just the yaw, so no leftover roll can stick.
-	player_root.transform = Transform3D(Basis(Vector3.UP, -model.heading()), Vector3(model.x, 0, player_z))
-	var roll := clampf(model.lat_accel * 0.0045, -0.07, 0.07)
-	var pitch := clampf(model.long_accel * 0.0045, -0.05, 0.035)
+	# The car only points about half as far into a lane change as it really
+	# slides (calmer to watch); the driving itself is unchanged.
+	player_root.transform = Transform3D(Basis(Vector3.UP, -model.heading() * (VIEW_YAW * 0.5 if player_view.is_bike else VIEW_YAW)), Vector3(model.x, 0, player_z))
+	var roll := clampf(model.lat_accel * 0.0025, -0.04, 0.04)
+	var pitch := clampf(model.long_accel * 0.0045, -0.065, 0.035)   # nose dives harder under braking
 	player_view.animate(dt, model.speed, -model.steer_input * 0.22, roll, pitch)
 	player_view.set_brake(brake > 0.0)
+	# Turn signal on the side you steer to, blinking on a moment after, like
+	# a driver signalling a lane change.
+	if absf(model.steer_input) > 0.3:
+		_signal_dir = int(signf(model.steer_input))
+		_signal_t = 1.1
+	else:
+		_signal_t = maxf(0.0, _signal_t - dt)
+	player_view.set_blinker(_signal_dir if _signal_t > 0.0 else 0, dt)
 	if _cockpit_on:
 		var kmh := model.speed * 3.6
 		cockpit.update(model.steer_input, model.speed / model.top_speed, audio.engine_rpm(), audio.gear_number(),
@@ -1435,6 +1696,7 @@ func _maybe_rebase() -> void:
 	player_z += dz
 	sim.shift(dz)
 	world.rebase(dz)
+	drive_fx.shift(dz)
 	camera.global_position.z += dz
 	player_root.position.z += dz
 	audio.shift(dz)
@@ -1513,6 +1775,7 @@ func _update_wrecks(dt: float) -> void:
 ## camera circles it before the results.
 func _begin_crash(a: TrafficSim.Agent) -> void:
 	state = State.CRASHING
+	drive_fx.update([], [], Vector3.ZERO, 0.0, false, 0.0, 0.0, 0.0)
 	_reset_nitro()
 	_cockpit_on = false  # the crash camera circles the car, so show it
 	cockpit.visible = false
@@ -1757,17 +2020,25 @@ func _dev_harness(dt: float) -> void:
 		_run_time += dt
 		if _args.has("bench") and _run_time > 2.0:
 			_frame_times.append(_run_dt)
+			if _args.has("uncapped"):
+				var vp := get_viewport().get_viewport_rid()
+				_gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(vp))
+				_cpu_ms.append(RenderingServer.viewport_get_measured_render_time_cpu(vp)
+						+ RenderingServer.get_frame_setup_time_cpu())
+			if _args.has("nodelog") and Engine.get_process_frames() % 3000 == 0:
+				_node_census()
 			if _args.has("memlog") and Engine.get_process_frames() % 600 == 0:  # every ~10 s
 				print("MEM t=%.0f static=%.1fMB tex=%.1fMB video=%.1fMB objects=%d nodes=%d" % [_run_time,
 						Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
 						Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0,
 						Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 						Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT)])
-			if _run_dt > 0.05:
+			if _run_dt > float(_args.get("hitch-ms", "50")) / 1000.0:
 				print("HITCH %.1f ms at t=%.2f dist=%d traffic=%d (script %.1f ms, physics %.1f ms)" % [_run_dt * 1000.0,
 						_run_time, int(score.distance), sim.agents.size(),
 						Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 						Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0])
+				print("HITCH   last frame: %s" % ", ".join(_last_events))
 	# Every rendered frame the camera must be near the car (catches world-rebase slips).
 	if _args.has("bench") and state == State.PLAYING and not _cockpit_on \
 			and absf(camera.global_position.z - player_z) > 40.0:
@@ -1840,10 +2111,52 @@ func _quit() -> void:
 			arr.size(), avg * 1000.0, arr[int(arr.size() * 0.95)] * 1000.0, arr[-1] * 1000.0,
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+		if _gpu_ms.size() > 0:
+			var g := 0.0
+			var c := 0.0
+			for k in _gpu_ms.size():
+				g += _gpu_ms[k]
+				c += _cpu_ms[k]
+			print("BENCH render gpu_ms=%.2f cpu_ms=%.2f (measured by the renderer)" % [g / _gpu_ms.size(), c / _cpu_ms.size()])
+	if not _prof.is_empty() and _frame_times.size() > 0:
+		var keys := _prof.keys()
+		keys.sort_custom(func(x, y): return _prof[x] > _prof[y])
+		var tot := 0
+		for k in keys:
+			tot += _prof[k]
+		print("PROFILE script total %.3f ms/frame" % (tot / 1000.0 / _frame_times.size()))
+		for k in keys:
+			print("PROFILE %-22s %.3f ms/frame" % [k, _prof[k] / 1000.0 / _frame_times.size()])
 	print("RUN mode=%s score=%d dist=%d near=%d overtakes=%d flow=%d state=%s" % [
 		mode, int(score.score), int(score.distance), score.near_misses, score.overtakes,
 		score.flow_activations, State.keys()[state]])
 	get_tree().quit()
+
+
+## --nodelog: which kinds of node there are, and under which parent (leak hunting).
+func _node_census() -> void:
+	var counts := {}
+	var stack: Array[Node] = [get_tree().root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		var par := n.get_parent()
+		var key := "%s <- %s" % [n.get_class(), par.name if par else "-"]
+		counts[key] = counts.get(key, 0) + 1
+	var keys := counts.keys()
+	keys.sort_custom(func(x, y): return counts[x] > counts[y])
+	var pooled := 0
+	for k in _pools:
+		pooled += (_pools[k] as Array).size()
+	var cars := 0
+	for c in get_children():
+		if c is CarVisual:
+			cars += 1
+	print("NODES t=%.0f views=%d oncoming=%d wrecks=%d sites=%d pooled=%d carvisuals=%d agents=%d" % [_run_time,
+			_views.size(), _oncoming.size(), _wrecks.size(), _sites.size(), pooled, cars, sim.agents.size()])
+	for k in keys.slice(0, 12):
+		print("NODES   %5d  %s" % [counts[k], k])
 
 
 ## --census=S: prints the frame's draw calls, then how many each group of

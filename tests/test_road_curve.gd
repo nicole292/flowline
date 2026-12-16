@@ -66,3 +66,16 @@ func test_tunnels_come_early_and_stay_on_their_block() -> void:
 	var u := float(first[0][0]) + 100.0
 	t.near(c.tunnel_depth(u), 1.0, 1e-6, "deep inside the tunnel")
 	t.near(c.tunnel_depth(10.0), 0.0, 1e-6, "outside")
+
+
+func test_fast_bend_table_matches_reference_exactly() -> void:
+	for off in [0.0, 1234.5]:
+		var c := RoadCurve.new()
+		c.offset = off
+		for u in [0.0, 150.0, 999.0, 1003.7, 1500.0, 2040.0, 3333.3, 7777.7, 12345.6, 30000.1]:
+			var a := c.bend_table(u)
+			var b := c.bend_table_reference(u)
+			var same := a.size() == b.size()
+			for i in a.size():
+				same = same and a[i] == b[i]
+			t.check(same, "bend table at u=%.1f offset %.1f identical" % [u, off])

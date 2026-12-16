@@ -6,14 +6,14 @@ extends Camera3D
 ## car instead, looking down the road: the cockpit view uses it from the
 ## driver's seat (hood_side moves it off the centre line).
 
-var base_fov := 58.0
+var base_fov := 50.0   ## a touch narrower: the cars ahead read bigger (playtest: hard to see them)
 ## Nitro 0..1 (game.gd): the view stretches wider while it burns.
 var boost := 0.0
 const NITRO_FOV := 11.0
-var max_fov := 74.0
+var max_fov := 58.0   ## wider than this and far traffic shrinks to dots (playtest: hard to see cars ahead)
 var distance := 6.4
 var height := 2.35
-var look_ahead := 14.0
+var look_ahead := 22.0
 ## How much further down the road the view looks at top speed.
 var speed_look := 6.0
 var hood := false
@@ -57,7 +57,7 @@ func follow(dt: float, target: Vector3, speed: float, top_speed: float,
 	if hood:
 		_follow_hood(dt, target, speed, sf, lat_vel)
 		return
-	_x = lerpf(_x, target.x, 1.0 - exp(-4.5 * dt))
+	_x = lerpf(_x, target.x, 1.0 - exp(-3.5 * dt))   # trails a little: you see the car move across
 	var want_off := clampf(long_accel * 0.05, -0.35, 0.45)
 	_dist_offset = lerpf(_dist_offset, want_off, 1.0 - exp(-2.5 * dt))
 	_kick = _kick.lerp(Vector3.ZERO, 1.0 - exp(-7.0 * dt))
@@ -67,11 +67,12 @@ func follow(dt: float, target: Vector3, speed: float, top_speed: float,
 	var shake := Vector3(sin(_shake_t * 37.0) + sin(_shake_t * 23.0) * 0.6,
 			sin(_shake_t * 41.0 + 1.3) * 0.8, 0.0) * shake_amp
 	var d := distance + _dist_offset + sf * 0.5
-	var pos := Vector3(_x + (target.x - _x) * 0.25, target.y + height - sf * 0.15, target.z + d)
+	# The view only slides sideways after the car, always looking straight
+	# down the road: no tilt, no swing (playtest: "the whole game is turning
+	# when I go left, I only want the car to move").
+	var pos := Vector3(_x, target.y + height - sf * 0.15, target.z + d)
 	global_position = pos + _kick + shake
-	var look := Vector3(lerpf(_x, target.x, 0.6), target.y + 0.85, target.z - look_ahead - sf * speed_look)
-	look_at(look)
-	rotate_object_local(Vector3.BACK, -lat_vel * 0.006)
+	look_at(Vector3(pos.x + _kick.x + shake.x, target.y + 0.85, target.z - look_ahead - sf * speed_look))
 	fov = lerpf(fov, base_fov + (max_fov - base_fov) * sf * sf + NITRO_FOV * boost, 1.0 - exp(-3.0 * dt))
 
 

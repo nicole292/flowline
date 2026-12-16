@@ -15,10 +15,10 @@ func _fresh() -> SaveData:
 func test_roundtrip() -> void:
 	var s := _fresh()
 	s.record_run("endless", 5000, 2400.0, 7, 130, 900, 40)
-	s.owned_cars.append("brute")
-	s.selected_car = "brute"
-	s.car_levels("brute")["speed"] = 3
-	s.paints["brute"] = 4
+	s.owned_cars.append("vortex")
+	s.selected_car = "vortex"
+	s.car_levels("vortex")["speed"] = 3
+	s.paints["vortex"] = 4
 	s.settings["sfx"] = 0.4
 	s.settings["controls"] = "tilt"
 	s.ensure_missions()
@@ -27,8 +27,8 @@ func test_roundtrip() -> void:
 	l.path = PATH
 	t.check(l.load_from_disk(), "loaded")
 	t.check(l.best_by_mode["endless"] == 5000 and l.cash == 130 and l.runs == 1 and l.xp == 900, "values survive")
-	t.check(l.selected_car == "brute" and l.owned_cars.has("brute"), "cars survive")
-	t.check(int(l.car_levels("brute")["speed"]) == 3 and l.paint_index("brute") == 4, "upgrades and paint survive")
+	t.check(l.selected_car == "vortex" and l.owned_cars.has("vortex"), "cars survive")
+	t.check(int(l.car_levels("vortex")["speed"]) == 3 and l.paint_index("vortex") == 4, "upgrades and paint survive")
 	t.near(l.settings["sfx"], 0.4, 0.0001, "slider settings survive")
 	t.check(l.settings["controls"] == "tilt", "choice settings survive")
 	t.check(l.missions.size() == 3, "missions survive")
@@ -41,7 +41,8 @@ func test_old_version_save_still_loads() -> void:
 			"settings": {"sfx": 0.5}})
 	t.check(s.best_by_mode["endless"] == 777, "old best score becomes the endless best")
 	t.check(s.missions.size() == 3, "missions created for old saves")
-	t.check(s.settings["controls"] == "buttons", "new settings get defaults")
+	t.check(s.settings["controls"] == "wheel" and s.settings["gyro"] == "invert" and s.settings["camera"] == "near",
+			"new settings get defaults: steering wheel, gyro inverted, chase view")
 	s.from_dict({"settings": {"controls": "wheel", "camera": "hood"}})
 	t.check(s.settings["controls"] == "wheel", "the steering wheel setting is kept")
 	t.check(s.steer_for("vanta") == "wheel" and s.steer_for("raptor") == "buttons", "bikes ride with the arrows, not a wheel")
@@ -66,13 +67,27 @@ func test_corrupt_file_is_ignored() -> void:
 
 func test_sanitises_bad_values() -> void:
 	var s := _fresh()
-	s.from_dict({"cash": -500, "selected_car": "solstice", "owned_cars": ["brute", "not_a_car"],
-			"upgrades": {"brute": {"speed": 99}}})
+	s.from_dict({"cash": -500, "selected_car": "solstice", "owned_cars": ["vortex", "not_a_car"],
+			"upgrades": {"vortex": {"speed": 99}}})
 	t.check(s.cash == 0, "negative cash clamped")
 	t.check(s.owned_cars.has(SaveData.STARTER), "starter car always owned")
 	t.check(not s.owned_cars.has("not_a_car"), "unknown cars dropped")
 	t.check(s.selected_car == SaveData.STARTER, "cannot select a car you don't own")
-	t.check(int(s.car_levels("brute")["speed"]) == Progression.MAX_LEVEL, "upgrade levels clamped")
+	t.check(int(s.car_levels("vortex")["speed"]) == Progression.MAX_LEVEL, "upgrade levels clamped")
+
+
+func test_retired_cars_are_refunded() -> void:
+	var s := _fresh()
+	s.from_dict({"cash": 100, "selected_car": "brute", "owned_cars": ["vanta", "brute", "kestrel"],
+			"upgrades": {"brute": {"speed": 2}}, "paints": {"brute": 3}})
+	var up := Progression.upgrade_cost({"price": 45000}, 1) + Progression.upgrade_cost({"price": 45000}, 2)
+	t.check(s.refunded == 45000 + up + 12000, "car prices and upgrade spending paid back (%d)" % s.refunded)
+	t.check(s.cash == 100 + s.refunded, "refund added to cash")
+	t.check(not s.owned_cars.has("brute") and s.selected_car == SaveData.STARTER, "retired car gone, starter selected")
+	t.check(not s.upgrades.has("brute") and not s.paints.has("brute"), "its upgrades and paint forgotten")
+	var again := _fresh()
+	again.from_dict(s.to_dict())
+	t.check(again.refunded == 0, "refund paid only once")
 
 
 func test_best_score_logic() -> void:
@@ -85,19 +100,19 @@ func test_best_score_logic() -> void:
 
 func test_buying_cars_and_upgrades() -> void:
 	var s := _fresh()
-	s.cash = 11999
-	t.check(not s.buy_car("kestrel"), "cannot buy without enough cash")
-	s.cash = 12000
-	t.check(s.buy_car("kestrel") and s.cash == 0, "buying spends the price")
-	t.check(not s.buy_car("kestrel"), "cannot buy twice")
-	var cost := Progression.upgrade_cost(CarCatalog.player_car("kestrel"), 1)
+	s.cash = 14999
+	t.check(not s.buy_car("solstice"), "cannot buy without enough cash")
+	s.cash = 15000
+	t.check(s.buy_car("solstice") and s.cash == 0, "buying spends the price")
+	t.check(not s.buy_car("solstice"), "cannot buy twice")
+	var cost := Progression.upgrade_cost(CarCatalog.player_car("solstice"), 1)
 	s.cash = cost
-	t.check(s.buy_upgrade("kestrel", "speed") and s.cash == 0, "upgrade spends its cost")
-	t.check(not s.buy_upgrade("meridian", "speed"), "cannot upgrade a car you don't own")
+	t.check(s.buy_upgrade("solstice", "speed") and s.cash == 0, "upgrade spends its cost")
+	t.check(not s.buy_upgrade("vortex", "speed"), "cannot upgrade a car you don't own")
 	s.cash = 10_000_000
 	for i in 10:
-		s.buy_upgrade("kestrel", "brakes")
-	t.check(int(s.car_levels("kestrel")["brakes"]) == Progression.MAX_LEVEL, "upgrades stop at max")
+		s.buy_upgrade("solstice", "brakes")
+	t.check(int(s.car_levels("solstice")["brakes"]) == Progression.MAX_LEVEL, "upgrades stop at max")
 
 
 func test_paint_bought_once_then_free() -> void:

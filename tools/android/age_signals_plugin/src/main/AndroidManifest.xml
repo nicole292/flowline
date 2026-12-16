@@ -5,5 +5,9 @@
         <meta-data
             android:name="org.godotengine.plugin.v2.FlowlineAgeSignals"
             android:value="com.elishakov.flowline.agesignals.AgeSignalsPlugin" />
+        <!-- Screen refresh rate while playing (phone heat), see DisplayRatePlugin. -->
+        <meta-data
+            android:name="org.godotengine.plugin.v2.FlowlineDisplay"
+            android:value="com.elishakov.flowline.agesignals.DisplayRatePlugin" />
     </application>
 </manifest>

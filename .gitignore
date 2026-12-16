@@ -12,3 +12,7 @@ __pycache__/
 /android/build/libs/
 /tools/android/age_signals_plugin/build/
 /tools/android/age_signals_plugin/.gradle/
+
+# store videos: big, made by tools/art/make_store_video.py, uploaded by hand
+docs/store/v65/video/
+docs/store/src/brand_icon_b.png

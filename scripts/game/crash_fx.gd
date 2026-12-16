@@ -125,14 +125,16 @@ func impact(at: Vector3, paint: Color, strength: float) -> void:
 	for p: CPUParticles3D in [_sparks, _glass, _debris]:
 		p.global_position = at
 		p.speed_scale = lerpf(0.75, 1.15, clampf(strength, 0.0, 1.0))
+		p.visible = true
 		p.restart()
-	_smoke.emitting = true
+	_smoke.emitting = false   # build 61: the smoke read as a grey disc over the wreck (removed on request)
 
 
 ## Sparks when the tumbling car hits the road again.
 func scrape(at: Vector3, strength: float) -> void:
 	_sparks.global_position = at
 	_sparks.speed_scale = lerpf(0.5, 1.0, clampf(strength, 0.0, 1.0))
+	_sparks.visible = true
 	_sparks.restart()
 
 
@@ -142,7 +144,10 @@ func follow(at: Vector3) -> void:
 
 
 ## Ends every effect and clears what is still in the air.
+## (It used to restart() each system first: that fired one fresh puff of
+## smoke on the spot, which then hung round the player's car as a grey or,
+## on phones, dark disc. Hiding them clears them without emitting.)
 func stop() -> void:
 	for p: CPUParticles3D in [_sparks, _glass, _debris, _smoke]:
-		p.restart()
 		p.emitting = false
+		p.visible = false

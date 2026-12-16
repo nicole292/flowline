@@ -4,6 +4,9 @@ render_mode cull_disabled;
 // rails, posts, lamp columns, tunnels). See bend.gdshaderinc.
 #include "res://shaders/bend.gdshaderinc"
 
+// Mipmapped textures (fewer texture reads, no far shimmer); the bias keeps
+// the near road and grass as crisp as the full-size texture looked.
+const float MIP_BIAS = -1.0;
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform bool use_tex = false;     // world-space (triplanar) texture, like the concrete
 uniform sampler2D albedo_tex : source_color, hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -38,8 +41,8 @@ void fragment() {
 		vec3 w = abs(wnrm);
 		w /= (w.x + w.y + w.z);
 		vec3 p = wpos * tex_scale;
-		col *= texture(albedo_tex, p.zy).rgb * w.x + texture(albedo_tex, p.xz).rgb * w.y
-				+ texture(albedo_tex, p.xy).rgb * w.z;
+		col *= texture(albedo_tex, p.zy, MIP_BIAS).rgb * w.x + texture(albedo_tex, p.xz, MIP_BIAS).rgb * w.y
+				+ texture(albedo_tex, p.xy, MIP_BIAS).rgb * w.z;
 	}
 	ALBEDO = col;
 	ROUGHNESS = roughness_v;

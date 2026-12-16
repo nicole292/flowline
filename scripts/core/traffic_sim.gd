@@ -62,8 +62,8 @@ var density_max := 28
 var density_ramp := 9000.0     ## metres to reach max density
 ## Crash sites: distance (m) to the first one and the spacing after that.
 var crash_sites := true
-var crash_first := 900.0
-var crash_spacing := Vector2(900.0, 1700.0)
+var crash_first := 1800.0
+var crash_spacing := Vector2(1800.0, 3400.0)   # half as many as before (playtest: too many)
 ## Traffic types that can be a wreck (indices into types); empty = any.
 var wreck_types: Array[int] = []
 ## Type index of the police car that guards most crash sites (-1 = none).
@@ -89,6 +89,11 @@ func lane_of_x(x: float) -> int:
 func target_count(distance: float) -> int:
 	var t := clampf(distance / density_ramp, 0.0, 1.0)
 	return int(round(lerpf(density_start, density_max, t)))
+
+
+## Gap a car keeps behind the stopped / braking player (the chase camera sits
+## about 4 m behind the player's bumper).
+const PLAYER_ROOM := 6.0
 
 
 ## Distance needed behind a leader at a given speed.
@@ -260,6 +265,11 @@ func spawn_wreck(lane: int, z: float, yaw: float, type_index := -1) -> Agent:
 	# Footprint of the car turned across the lane.
 	var l := a.length
 	var w := a.width
+	# Long vehicles (truck, bus) slew less, so the wreck never pokes into the
+	# next lane where traffic passes it (the widest neighbour is 2.5 m).
+	while absf(yaw) > 0.01 and absf(l * sin(yaw)) + absf(w * cos(yaw)) > lane_width * 2.0 - 2.7:
+		yaw *= 0.8
+	a.yaw = yaw
 	a.width = absf(l * sin(yaw)) + absf(w * cos(yaw))
 	a.length = absf(l * cos(yaw)) + absf(w * sin(yaw))
 	return a
@@ -332,11 +342,18 @@ func _drive(dt: float, pz: float, px: float, pspeed: float, plen: float, pw: flo
 				if g < leader_gap:
 					leader_gap = g
 					leader_speed = b.speed
+		var behind_player := false
 		if a.dir < 0 and pz < a.z and absf(px - a.x) < (pw + a.width) * 0.5 + 0.5:
 			var g := a.z - pz - (a.length + plen) * 0.5
 			if g < leader_gap:
 				leader_gap = g
 				leader_speed = pspeed
+				behind_player = true
+		# The player stopped in front: drive round them, as a real driver would
+		# (sitting on their bumper also hid their car from the chase camera).
+		if behind_player and pspeed < 3.0 and leader_gap < 25.0 and not a.changing() \
+				and rng.randf() < dt * 1.5:
+			_try_lane_change(a, pz, px, 0.6)
 
 		var target := a.desired_speed
 		var want_gap := safe_gap(a.speed)
@@ -344,6 +361,13 @@ func _drive(dt: float, pz: float, px: float, pspeed: float, plen: float, pw: flo
 			target = minf(target, leader_speed - (want_gap - leader_gap) * 0.25)
 		var max_brake := 9.0 if leader_gap < 6.0 else 5.5
 		var acc := clampf((target - a.speed) * 1.5, -max_brake, 2.2)
+		# The player braked hard in front: brake just hard enough (stopping
+		# distance) to stay PLAYER_ROOM behind them - behind the chase camera,
+		# not on their bumper filling the screen.
+		if behind_player and a.speed > leader_speed:
+			var room := maxf(leader_gap - PLAYER_ROOM, 0.5)
+			var need := (a.speed * a.speed - leader_speed * leader_speed) / (2.0 * room)
+			acc = minf(acc, -minf(need, 25.0))
 		a.speed = maxf(0.0, a.speed + acc * dt)
 		a.accel = acc
 		a.braking = acc < -1.2

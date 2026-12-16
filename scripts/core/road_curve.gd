@@ -87,16 +87,73 @@ func bend_table(u_cam: float) -> PackedFloat32Array:
 	var per := int(TABLE_STEP / _H)
 	var i0 := int(-TABLE_D0 / _H)                 # fine-grid index of d = 0
 	var n := (TABLE_N - 1) * per + 1
+	# sin(heading - h0) at every fine point. Runs every frame: heading()'s
+	# arithmetic inlined, block parameters looked up once per block (phone
+	# CPU). Bit-for-bit the same numbers as calling heading() (test_road_curve).
+	var sins := PackedFloat64Array()
+	sins.resize(n)
+	var bk := -1
+	var b_st := 0.0
+	var b_cl := 0.0
+	var b_k := 0.0
+	var b_cum := 0.0
+	for i in n:
+		var u := u_cam + TABLE_D0 + i * _H
+		u += offset
+		var k := floori(u / BLOCK)
+		var h := 0.0
+		if k >= 1:
+			if k != bk:
+				while _cum.size() <= k:   # heading at each block start (as heading())
+					var j := _cum.size() - 1
+					var bj := block(j)
+					_cum.append(_cum[j] + float(bj["k"]) * float(bj["curve_len"]) * 0.5)
+				var b := block(k)
+				bk = k
+				b_st = float(b["straight"])
+				b_cl = float(b["curve_len"])
+				b_k = float(b["k"])
+				b_cum = _cum[k]
+			var x := clampf((u - k * BLOCK - b_st) / maxf(b_cl, 1.0), 0.0, 1.0)
+			h = b_cum + b_k * b_cl * (x * 0.5 - sin(TAU * x) / (4.0 * PI))
+		sins[i] = sin(h - h0)
 	var fine := PackedFloat32Array()
 	fine.resize(n)
 	fine[i0] = 0.0
 	var prev := 0.0
 	for i in range(i0 + 1, n):   # ahead
-		var s := sin(heading(u_cam + TABLE_D0 + i * _H) - h0)
+		var s := sins[i]
 		fine[i] = fine[i - 1] + (prev + s) * 0.5 * _H
 		prev = s
 	prev = 0.0
 	for i in range(i0 - 1, -1, -1):   # behind
+		var s := sins[i]
+		fine[i] = fine[i + 1] - (prev + s) * 0.5 * _H
+		prev = s
+	var out := PackedFloat32Array()
+	out.resize(TABLE_N)
+	for i in TABLE_N:
+		out[i] = fine[i * per]
+	return out
+
+
+## The plain version of bend_table() (calls heading() at every point); the
+## test checks the fast one gives exactly the same table.
+func bend_table_reference(u_cam: float) -> PackedFloat32Array:
+	var h0 := heading(u_cam)
+	var per := int(TABLE_STEP / _H)
+	var i0 := int(-TABLE_D0 / _H)
+	var n := (TABLE_N - 1) * per + 1
+	var fine := PackedFloat32Array()
+	fine.resize(n)
+	fine[i0] = 0.0
+	var prev := 0.0
+	for i in range(i0 + 1, n):
+		var s := sin(heading(u_cam + TABLE_D0 + i * _H) - h0)
+		fine[i] = fine[i - 1] + (prev + s) * 0.5 * _H
+		prev = s
+	prev = 0.0
+	for i in range(i0 - 1, -1, -1):
 		var s := sin(heading(u_cam + TABLE_D0 + i * _H) - h0)
 		fine[i] = fine[i + 1] - (prev + s) * 0.5 * _H
 		prev = s
