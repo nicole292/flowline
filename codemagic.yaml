@@ -98,9 +98,17 @@ workflows:
       - name: Use the App Store signing profile
         script: xcode-project use-profiles --project build/ios/FLOWLINE.xcodeproj
       - name: Build signed .ipa
-        script: xcode-project build-ipa --project build/ios/FLOWLINE.xcodeproj --scheme FLOWLINE
+        script: |
+          # On failure, print Xcode's own error lines (build-ipa hides them in
+          # /tmp/xcodebuild_logs; that full log is also saved as an artifact).
+          xcode-project build-ipa --project build/ios/FLOWLINE.xcodeproj --scheme FLOWLINE || {
+            echo "---- Xcode errors ----"
+            grep -h -E "error:|\*\* ARCHIVE FAILED|requires|not installed|No profiles|Provisioning" /tmp/xcodebuild_logs/*.log | sort -u | tail -60
+            exit 1
+          }
     artifacts:
       - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
         auth: integration

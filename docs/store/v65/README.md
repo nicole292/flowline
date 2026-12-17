@@ -207,6 +207,10 @@ All files are in `C:\dev\flowline\docs\store\v65\`.
 **iPhone 6.5" Display** tab: only if it shows its own old pictures (not "uses 6.9"" text):
 delete them and drag in `apple\iphone-65-1.png` … `iphone-65-6.png`.
 
+**iPhone 6.3" Display** tab (Apple may call it 6.1" or 6.3"):
+1. Drag in `video\preview-iphone.mp4` first (it is 1920 x 886, which this box accepts).
+2. Then `apple\iphone-63-1.png` … `iphone-63-6.png`, in that order (2622 x 1206).
+
 **iPad 13" Display** tab:
 1. Delete the old screenshots.
 2. Drag in `video\preview-ipad.mp4` first.
@@ -259,6 +263,7 @@ Apple review: usually about 1-2 days. After approval it is in the App Store with
 | `google\phone-1..6.png` | 1920 × 1080 | Google: Phone screenshots |
 | `apple\iphone-69-1..6.png` | 2868 × 1320 | Apple: iPhone 6.9" |
 | `apple\iphone-65-1..6.png` | 2778 × 1284 | Apple: iPhone 6.5" (only if needed) |
+| `apple\iphone-63-1..6.png` | 2622 × 1206 | Apple: iPhone 6.1" / 6.3" |
 | `apple\ipad-13-1..6.png` | 2752 × 2064 | Apple: iPad 13" |
 | `video\preview-iphone.mp4` | 1920 × 886, 28.5 s | Apple: iPhone 6.9" App Preview |
 | `video\preview-ipad.mp4` | 1600 × 1200, 28.5 s | Apple: iPad 13" App Preview |
