@@ -397,26 +397,21 @@ func _arrow_rects() -> Dictionary:
 	return {"left": left, "right": right}
 
 
-## TURBO GAS, in the pedals' own style (playtest: "I like the pedal idea
-## but not 3 pedals"): with a gas pedal on screen it is a short BOOST pad
-## right on top of the gas pedal, one pedal unit with two pads; when the gas
-## is automatic it takes the gas pedal's place. Never a third pedal.
-## The fuel can (assets/ui/gas_can.png) with its price or the cans left.
-func _turbo_radius() -> float:   # touch reach round the pad's centre
-	var r := _turbo_rect()
-	return minf(r.size.x, r.size.y) * 0.5
+## BOOST button (playtest: "add a boost button", after the gas-can and
+## pedal-pad versions were turned down): one round button on the bottom
+## row, just left of the pedals, so the thumb that drives the pedals rolls
+## onto it. Never on a pedal, the wheel, the arrows or the speedometer.
+func _turbo_radius() -> float:   # touch reach round the button's centre
+	return _turbo_rect().size.x * 0.5
 
 
 func _turbo_rect() -> Rect2:
 	var k := _k()
 	var r := _pedal_rects()
-	var gas: Rect2 = r["gas"]
-	if not auto_gas:   # a pad on top of the gas pedal
-		return Rect2(gas.position.x, gas.position.y - 74.0 * k, gas.size.x, 64.0 * k)
-	if steer_mode == "tilt":   # gas is automatic: the boost pedal stands where the gas pedal was
-		return gas
-	var b: Rect2 = r["brake"]
-	return Rect2(b.position.x - 92.0 * k, _safe.end.y - 150.0 * k, 82.0 * k, 150.0 * k)
+	var d := 84.0 * k
+	# the pedal nearest the middle of the screen: the brake, or with GYRO the gas
+	var inner: Rect2 = r["gas"] if steer_mode == "tilt" else r["brake"]
+	return Rect2(inner.position.x - 18.0 * k - d, _safe.end.y - d - 14.0 * k, d, d)
 
 
 func _turbo_center() -> Vector2:
@@ -470,8 +465,6 @@ func _gauge_radius() -> float:
 func _gauge_rect() -> Rect2:
 	var r := _gauge_radius()
 	var top := minf(_pedal_rects()["gas"].position.y, _pedal_rects()["brake"].position.y)
-	if turbo_cans >= 0:
-		top = minf(top, _turbo_rect().position.y + 12.0 * _k())
 	var c := Vector2(_safe.end.x - r - 4.0 * _k(), top - r - 34.0 * _k())
 	return Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0)
 
@@ -545,7 +538,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _press(index: int, p: Vector2) -> void:
-	if turbo_cans >= 0 and _turbo_rect().grow(6.0 * _k()).has_point(p):
+	if turbo_cans >= 0 and p.distance_to(_turbo_center()) <= _turbo_radius() + 8.0 * _k():
 		turbo_pressed.emit()
 		return
 	var hit := _wheel_hit(p)
@@ -631,8 +624,8 @@ func _draw_controls() -> void:
 	elif steer_mode == "buttons":
 		_draw_arrows()
 	var r := _pedal_rects()
-	if not auto_gas:   # with the boost pad on top, the pad's label says it all
-		_draw_pedal(r["gas"], gas_held, "" if turbo_cans >= 0 else "GAS", 7)
+	if not auto_gas:
+		_draw_pedal(r["gas"], gas_held, "GAS", 7)
 	_draw_pedal(r["brake"], brake_held, "BRAKE", 4)
 	_draw_turbo()
 
@@ -643,61 +636,45 @@ func _draw_turbo() -> void:
 	var ci := _controls
 	var k := _k()
 	var r := _turbo_rect()
-	var tall := r.size.y > 100.0 * k   # a full pedal (automatic gas) or the pad on the gas pedal
+	var c := r.get_center()
+	var rad := r.size.x * 0.5
 	var ready := turbo_cans > 0 or turbo_can_buy or turbo_active
 	var accent := Color(1.0, 0.5, 0.15)
-	var corner := 16.0 * k
-	_glass(r, corner, turbo_active)
-	if turbo_active:   # the boost left, filling the pad from the bottom, orange
-		var f := r.grow(-3.0 * k)
-		var h := f.size.y * clampf(turbo_left, 0.0, 1.0)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(1.0, 0.45, 0.1, 0.45)
-		sb.set_corner_radius_all(int(corner - 3.0 * k))
-		ci.draw_style_box(sb, Rect2(f.position.x, f.end.y - h, f.size.x, h))
-	# orange edge when it can be used, like a lit switch
-	var edge := StyleBoxFlat.new()
-	edge.draw_center = false
-	edge.set_corner_radius_all(int(corner))
-	edge.set_border_width_all(maxi(2, int(2.5 * k)))
-	edge.border_color = accent if ready else Color(1, 1, 1, 0.25)
-	ci.draw_style_box(edge, r)
-	# grip lines on the lower part of a full pedal, like the brake
-	var cs := Vector2(28.0, 32.2) * k
-	var can_y := r.position.y + 7.0 * k
-	if tall:
-		cs = Vector2(36.0, 41.4) * k
-		can_y = r.position.y + 16.0 * k
-		var inner := Rect2(r.position.x + r.size.x * 0.22, r.position.y + r.size.y * 0.58,
-				r.size.x * 0.56, r.size.y * 0.3)
-		for n in 3:
-			var y := inner.position.y + inner.size.y * (n + 0.5) / 3.0
-			ci.draw_line(Vector2(inner.position.x, y), Vector2(inner.end.x, y), Color(1, 1, 1, 0.28), maxf(2.0, 2.0 * k), true)
-	ci.draw_texture_rect(GAS_CAN if ready else GAS_CAN_GREY,
-			Rect2(Vector2(r.get_center().x - cs.x * 0.5, can_y), cs), false)
-	# under the can: the cans left, the price (green if affordable), or BOOST while it burns
+	_glass_circle(c, rad, turbo_active)
+	# a ring round the edge: lit orange when it can be used, and while it
+	# burns it runs down like a timer
+	var w := maxf(3.0, 4.0 * k)
+	ci.draw_arc(c, rad - w * 0.5, 0.0, TAU, 56, Color(1, 1, 1, 0.12) if turbo_active else
+			(Color(accent, 0.95) if ready else Color(1, 1, 1, 0.25)), w, true)
+	if turbo_active:
+		ci.draw_arc(c, rad - w * 0.5, -PI * 0.5, -PI * 0.5 + TAU * clampf(turbo_left, 0.0, 1.0), 56, accent, w, true)
+	# two forward chevrons: the universal "go faster" mark
+	var col := (accent if turbo_active else Color.WHITE) if ready else Color(1, 1, 1, 0.4)
+	var cw := 11.0 * k
+	var ch := 13.0 * k
+	var cy := c.y - 7.0 * k
+	for i in 2:
+		var x := c.x - 9.0 * k + i * 12.0 * k
+		ci.draw_polyline(PackedVector2Array([Vector2(x - cw * 0.5, cy - ch), Vector2(x + cw * 0.5, cy),
+				Vector2(x - cw * 0.5, cy + ch)]), col, maxf(3.0, 4.0 * k), true)
+	var lf := int(14 * k)
+	var lt := BOLD.get_string_size("BOOST", HORIZONTAL_ALIGNMENT_LEFT, -1, lf)
+	ci.draw_string(BOLD, Vector2(c.x - lt.x * 0.5, c.y + 24.0 * k), "BOOST", HORIZONTAL_ALIGNMENT_LEFT, -1, lf, col)
+	# above the button: the cans left, or the price (green if affordable)
+	if turbo_active:
+		return
 	var n: String
 	var ncol := Color.WHITE
-	if turbo_active:
-		n = "BOOST"
-		ncol = accent
-	elif turbo_cans > 0:
+	if turbo_cans > 0:
 		n = "x%d" % turbo_cans
 	else:
 		n = "$" + UiTheme.money(turbo_price)
 		ncol = Color(0.5, 1.0, 0.6) if turbo_can_buy else Color(1.0, 0.48, 0.42)
-	var fs := int(13 * k)
+	var fs := int(14 * k)
 	var ts := BOLD.get_string_size(n, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-	ci.draw_string_outline(BOLD, Vector2(r.get_center().x - ts.x * 0.5, can_y + cs.y + 14.0 * k), n,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.5))
-	ci.draw_string(BOLD, Vector2(r.get_center().x - ts.x * 0.5, can_y + cs.y + 14.0 * k), n,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ncol)
-	# label over the pedal unit, like GAS / BRAKE
-	var lf := int(14 * k)
-	var lt := MEDIUM.get_string_size("BOOST", HORIZONTAL_ALIGNMENT_LEFT, -1, lf)
-	var at := Vector2(r.get_center().x - lt.x * 0.5, r.position.y - 8 * k)
-	ci.draw_string_outline(MEDIUM, at, "BOOST", HORIZONTAL_ALIGNMENT_LEFT, -1, lf, 4, Color(0, 0, 0, 0.4))
-	ci.draw_string(MEDIUM, at, "BOOST", HORIZONTAL_ALIGNMENT_LEFT, -1, lf, Color(1, 1, 1, 0.75))
+	var at := Vector2(c.x - ts.x * 0.5, r.position.y - 8.0 * k)
+	ci.draw_string_outline(BOLD, at, n, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.5))
+	ci.draw_string(BOLD, at, n, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ncol)
 
 
 func _draw_wheel() -> void:

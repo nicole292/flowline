@@ -29,6 +29,9 @@ uniform float stud_period = 24.0;    // raised reflective road studs (cat's eyes
 // Tunnels: two world-z ranges (from, to with from > to). Inside, the road is
 // out of the daylight and lit by the tunnel's lamp rows.
 uniform vec4 tunnels = vec4(-1e9, 1e9, -1e9, 1e9);
+// The player's low beams (set by game.gd each frame): x, z of the front
+// bumper, the car's yaw, strength (0 = lights off; negative = a bike, one lamp).
+global uniform vec4 player_beam;
 
 varying vec3 wpos;
 
@@ -150,6 +153,29 @@ void fragment() {
 		float streak = exp(-pow((p.x - lamp_x) / 0.9, 2.0) - pow(dzr / 16.0, 2.0));
 		streak += exp(-pow((p.x - lamp_x2) / 0.9, 2.0) - pow(dzr / 16.0, 2.0));
 		EMISSION += vec3(1.0, 0.66, 0.32) * streak * lamps * wet * (0.35 + 0.9 * puddle) * (0.6 + 0.6 * mid);
+	}
+	// The player's low beams, lit like real light on the surface (it scales
+	// the surface colour, so white paint lights up and dark asphalt only a
+	// little; no glowing patch drawn on top). A low beam has a sharp cutoff:
+	// the road starts to light a few metres ahead of the bumper, is fairly
+	// even out to 10-15 m, then fades; the kerb side reaches further. The two
+	// lamps show as two lobes close up and merge further out.
+	if (player_beam.w != 0.0) {
+		vec2 d = p - player_beam.xy;
+		float s = sin(player_beam.z), c = cos(player_beam.z);
+		float ahead = -(d.x * s + d.y * c);
+		float side = d.x * c - d.y * s;
+		float reach = ahead * mix(1.15, 0.85, smoothstep(-2.5, 2.5, side));
+		float along = smoothstep(0.8, 6.5, ahead) * exp(-pow(max(reach - 9.0, 0.0) / 20.0, 2.0));
+		float hw = 0.55 + ahead * 0.3;
+		float lamp = player_beam.w > 0.0 ? 0.72 : 0.0;
+		float lobes = exp(-pow((side - lamp) / hw, 2.0)) + exp(-pow((side + lamp) / hw, 2.0));
+		float spread = min(lobes, 1.25) / 1.25;
+		float beam_pool = along * spread * abs(player_beam.w) * (1.0 - 0.6 * tun);
+		// The puddles are painted darker; in the beam they get a little extra
+		// so the lit road reads as one even pool, not a blotchy pattern.
+		beam_pool *= 1.0 + 0.4 * puddle;
+		EMISSION += col * beam_pool * vec3(1.0, 0.95, 0.86) * 6.5;
 	}
 	// Retro-reflection at night: road paint has glass beads in it that send
 	// headlight back to the driver, so the lines stay bright a long way

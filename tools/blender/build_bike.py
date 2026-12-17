@@ -36,12 +36,12 @@ BIKES = {
     # naked streetfighter: big tank, exposed four, trellis frame, wide bar
     "nomad": dict(style="naked", paint=(0.10, 0.22, 0.70), fy=0.70, ry=-0.70,
                   wf=(0.300, 0.120, 0.215), wr=(0.315, 0.180, 0.215),
-                  grip=(0.34, 0.40, 1.08), pelvis=(0, -0.22, 0.94), ankle=(0.16, -0.02, 0.46), lean=0.4,
+                  grip=(0.34, 0.40, 1.08), pelvis=(0, -0.22, 0.94), ankle=(0.16, -0.02, 0.46), lean=0.65,   # was 0.4: sat bolt upright (playtest)
                   spokes=5, single_sided=True),
     # commuter: round chrome lamp, wire wheels, single cylinder, twin shocks, flat seat
     "t_moto": dict(style="naked", classic=True, detail=0.6, paint=(0.70, 0.12, 0.10), fy=0.70, ry=-0.68,
                    wf=(0.295, 0.095, 0.230), wr=(0.300, 0.120, 0.230),
-                   grip=(0.34, 0.40, 1.08), pelvis=(0, -0.22, 0.94), ankle=(0.16, -0.02, 0.46), lean=0.15,
+                   grip=(0.34, 0.40, 1.08), pelvis=(0, -0.22, 0.94), ankle=(0.16, -0.02, 0.46), lean=0.35,   # was 0.15
                    spokes=36),
 }
 

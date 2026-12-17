@@ -48,7 +48,7 @@ uniform float normal_strength = 1.0;
 // Road dust (0 clean .. 1 dusty): settles low on the body and in the gaps, dulls the coat.
 uniform float dirt : hint_range(0.0, 1.0) = 0.0;
 // Clear coat: how sharp the sun's highlight in it is (a real coat is nearly a mirror).
-uniform float coat_roughness : hint_range(0.02, 0.5) = 0.16;
+uniform float coat_roughness : hint_range(0.02, 0.5) = 0.28;
 
 // Passed to light(): the clear coat's strength here, and the metallic flakes
 // (a tiny tilted mirror per cell, and how many of them can be seen at this distance).
@@ -241,7 +241,7 @@ void light() {
 	float dc = ndh * ndh * (ac2 - 1.0) + 1.0;
 	float kc = ac * 0.5;
 	float visc = 0.25 / ((ndl * (1.0 - kc) + kc) * (ndv * (1.0 - kc) + kc));
-	SPECULAR_LIGHT += lc * (ac2 / (PI * dc * dc)) * visc * (0.04 + 0.96 * fv) * coat_k;
+	SPECULAR_LIGHT += lc * (ac2 / (PI * dc * dc)) * visc * (0.04 + 0.96 * fv) * coat_k * 0.4;
 	// flakes: each a tiny mirror tilted its own way, so a few catch the sun
 	if (flake_k > 0.0) {
 		SPECULAR_LIGHT += lc * pow(clamp(dot(flake_n, hv), 0.0, 1.0), 400.0) * flake_k * 1.6 * mix(vec3(1.0), normalize(ALBEDO + 0.01) * 1.7, 0.5);

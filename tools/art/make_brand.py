@@ -9,6 +9,8 @@ Writes:
   assets/brand/adaptive_background.png / adaptive_foreground.png (432 px, Android)
   docs/store/v65/icon-512.png     Google Play listing icon
   docs/store/v65/feature-graphic.png   1024 x 500
+  assets/brand/splash.png         2400 x 1080 opening screen (boot splash and the
+                                  first frame of the loading screen, scripts/ui/splash.gd)
 """
 import io
 import os
@@ -73,8 +75,8 @@ def text_center(d, xy, s, f, fill, shadow=True):
 
 def make_icon():
     src = Image.open(os.path.join(SRC, "brand_icon.png")).convert("RGB")
-    # close in on the car: it fills the square, the lamps on the left third
-    crop = src.crop((90, 170, 870, 950)).resize((1024, 1024), Image.LANCZOS)
+    # the render is framed for the square already: car low in the middle, sky above for the word
+    crop = src.resize((1024, 1024), Image.LANCZOS)
     im = shade(crop, top=0.35, bottom=0.85, start=0.66)
     im = im.convert("RGBA")
     # the flow line sweeping under the car, out of the bottom left
@@ -116,8 +118,35 @@ def make_feature():
     im.convert("RGB").save(os.path.join(OUT, "feature-graphic.png"))
 
 
+def make_splash():
+    """The opening screen: the night render filling a wide phone (2400 x 1080,
+    shown 'cover', so a 16:9 screen loses ~240 px each side: the words stay
+    inside that), the title and tagline on the left, the flow line under the
+    car. The bottom strip stays calm for the loading bar drawn by the game."""
+    W, H = 2400, 1080
+    src = Image.open(os.path.join(SRC, "brand_wide.png")).convert("RGB")
+    k = max(W / src.width, H / src.height)
+    big = src.resize((round(src.width * k), round(src.height * k)), Image.LANCZOS)
+    x0 = (big.width - W) // 2
+    y0 = int((big.height - H) * 0.55)
+    im = big.crop((x0, y0, x0 + W, y0 + H))
+    im = shade(im, top=0.3, bottom=0.8, start=0.68).convert("RGBA")
+    g = Image.new("L", (W, 1))
+    for x in range(W):
+        g.putpixel((x, 0), int(150 * max(0.0, 1.0 - x / 1100.0) ** 1.5))
+    im = Image.composite(Image.new("RGBA", im.size, (4, 6, 12, 255)), im, g.resize(im.size))
+    im = Image.alpha_composite(im, flow_line(im.size, curve((-40, 1010), (900, 820), (2440, 900)), 12, 11))
+    d = ImageDraw.Draw(im)
+    tx = 330
+    d.text((tx + 5, 200 + 7), "FLOWLINE", font=font(210), fill=(0, 0, 0, 140), anchor="lm")
+    d.text((tx, 200), "FLOWLINE", font=font(210), fill=(255, 255, 255, 255), anchor="lm")
+    d.text((tx + 8, 330), "PASS CLOSE. SCORE DOUBLE.", font=font(60), fill=ORANGE + (255,), anchor="lm")
+    im.convert("RGB").save(os.path.join(BRAND, "splash.png"))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     make_icon()
     make_feature()
+    make_splash()
     print("ok")

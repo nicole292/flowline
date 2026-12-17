@@ -6,7 +6,7 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, fog_disabled;
 
 uniform float flame = 0.0;
 uniform float seed = 0.0;
-uniform float nitro = 0.0;   // 1: a long blue nitro flame
+uniform float nitro = 0.0;   // 1: the long boost flame (orange-red)
 
 void fragment() {
 	float along = UV.y;            // 0 at the pipe, 1 at the tip
@@ -15,7 +15,11 @@ void fragment() {
 	float width = mix(0.85, 0.2, along) * flicker;
 	float shape = (1.0 - smoothstep(width * 0.4, width, across)) * (1.0 - smoothstep(0.35 * flame + 0.2, 1.0, along));
 	vec3 col = mix(vec3(0.35, 0.55, 1.0), vec3(1.0, 0.38, 0.04), smoothstep(0.05, 0.3, along));
-	col = mix(col, mix(vec3(0.6, 0.8, 1.0), vec3(0.2, 0.4, 1.0), along), nitro);
-	col = mix(col, vec3(1.0, 0.8, 0.45), (1.0 - across) * 0.2);
-	ALBEDO = col * shape * flame * 2.2;
+	// Boost (nitro = 1): a natural fuel flame, warm yellow-orange at the pipe
+	// fading to deep orange-red at the tip; kept below white (playtest: "the
+	// boost flame is white, make it orange-red but natural").
+	vec3 boost = mix(vec3(1.0, 0.52, 0.12), vec3(0.85, 0.16, 0.02), smoothstep(0.0, 0.8, along));
+	col = mix(col, boost, nitro);
+	col = mix(col, vec3(1.0, 0.7, 0.3), (1.0 - across) * 0.15 * (1.0 - along));
+	ALBEDO = col * shape * flame * mix(2.2, 1.15, nitro);
 }

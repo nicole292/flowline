@@ -23,7 +23,7 @@ ORANGE = (255, 128, 32)
 SCENES = [
     ("flow", "PASS CLOSE. SCORE DOUBLE.", "Near misses fill your Flow. Fill it and every point counts x2"),
     ("night", "DRIVE INTO THE NIGHT", "City lights, real headlights and wet roads"),
-    ("cockpit", "SIT BEHIND THE WHEEL", "A full cockpit with a working rear-view mirror"),
+    ("cockpit", "SIT BEHIND THE WHEEL", "A full-width digital display and a working rear-view mirror"),
     ("tunnel", "TUNNELS, BENDS AND CITIES", "A highway that keeps changing"),
     ("bike", "CARS AND MOTORBIKES", "Each one drives its own way"),
     ("garage", "BUILD YOUR GARAGE", "Upgrades, paint, rims and your own number plate"),

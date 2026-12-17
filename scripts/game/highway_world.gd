@@ -74,7 +74,7 @@ var base_saturation := 1.05
 ## How strongly car paint reflects the sky now (tunnels dim it, game.gd).
 var car_reflect := 0.65
 ## How strongly car paint and glass mirror the sky (1 = the old, glassy look).
-const SHINE := 0.55
+const SHINE := 0.22
 var shifted_total := 0.0
 var font: Font
 

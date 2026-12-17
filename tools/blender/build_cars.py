@@ -1881,11 +1881,9 @@ def _cabin_details(mb, cx, root):
     # Brushed metal strip across the dash face, broken by the wheel's column.
     for x0, x1 in ((-0.82, -0.08), (0.08, 1.56)):
         mb.box(((x0 + x1) / 2, 0.598, -0.445), (x1 - x0, 0.012, 0.016), "Alu")
-    # Cognac leather band across the lower dash face and the door cards.
-    for x0, x1 in ((-0.82, -0.10), (0.10, 1.56)):
-        mb.box(((x0 + x1) / 2, 0.596, -0.53), (x1 - x0, 0.012, 0.09), "Cognac")
-    # Contrast stitching along the top edge of the dash face.
-    tube(mb, (-0.82, 0.606, -0.356), (1.56, 0.606, -0.356), 0.0011, "Stitch", segs=5)
+    # (no coloured leather band across the lower dash face: seen from the
+    # seat it was only a thin red line behind the hands, playtest)
+    # (no contrast stitching line: it showed as a thin coloured line behind the hands)
     # Round vents at each end, twin slim vents under the centre screen.
     _vent(mb, (-0.6, 0.6, -0.395), 0.045, Matrix.Identity(3))
     _vent(mb, (1.34, 0.6, -0.395), 0.045, Matrix.Identity(3))
@@ -1894,8 +1892,6 @@ def _cabin_details(mb, cx, root):
         mb.box((x, 0.59, -0.39), (0.108, 0.006, 0.026), "Trim")
         for k in range(3):
             mb.box((x, 0.586, -0.401 + k * 0.011), (0.104, 0.004, 0.003), "Dash")
-    # Infotainment screen: the game draws a live map on it.
-    screen_empty("Nav_C", (cx, 0.7265, -0.269), (0.24, 0.13), root)
     # Climate panel: two knobs with a row of buttons between them.
     mb.box((cx, 0.596, -0.47), (0.26, 0.012, 0.07), "Gloss")
     for x in (cx - 0.095, cx + 0.095):
@@ -2083,14 +2079,71 @@ def screen_empty(name, loc, size, parent):
     return e
 
 
-def _wide_cluster(mb, root, tip, st):
-    """One long digital display: the game draws the gauges on it."""
+# The driver's display (playtest: "the screen behind the wheel: put it up on
+# the dash, higher, and wider so it looks real"): one wide panel standing on
+# the top of the dashboard, its upper part clear above the wheel rim.
+SCR_X, SCR_Y, SCR_Z = 0.0, 0.84, -0.245   # 10 cm lower (playtest twice: "put that screen lower")
+SCR_HW = 0.46   # half width of the gauge part (was 0.278): the dials sit either side of the rim
+# One long glass from the driver's window across past the middle (playtest:
+# "the screen needs to go wider, start from the window"): clock and outside
+# temperature at the window end, the gauges behind the wheel, the map at the
+# right. x is across the car (driver at 0, the window at -0.62).
+# The glass now runs on to the passenger's window too (playtest: "continue
+# the bar ... all the way to the other window"): past the map, a passenger
+# display, switched off (dark glass), as on real full-width screens.
+PANEL_L, PANEL_R = -0.615, 1.355
+NAV_R = 0.745             # right end of the map screen
+PANEL_HH = 0.078          # half height of the glass
+SIDE_X = (PANEL_L + (-SCR_HW)) / 2 - 0.005
+NAV_X = (SCR_HW + NAV_R) / 2 + 0.005
+
+
+def _screen_stand(mb):
+    """The glass sits on the dashboard (playtest: "it's in the air, put it on
+    the bar"): a slim moulded shelf along its whole length carries it, with a
+    soft rounded nose, so dash and screen read as one piece."""
+    cxp = (PANEL_L + PANEL_R) / 2
+    w = PANEL_R - PANEL_L + 0.03
+    z_top = SCR_Z - PANEL_HH - 0.01             # just under the glass's lower edge
+    z_bot = -0.37                                # below the dash top, so no gap shows
+    mb.box((cxp, SCR_Y + 0.05, (z_top + z_bot) / 2), (w, 0.11, z_top - z_bot), "Dash")
+    tube(mb, (cxp - w / 2, SCR_Y - 0.005, z_top - 0.01), (cxp + w / 2, SCR_Y - 0.005, z_top - 0.01),
+         0.012, "Dash", segs=10)
+    # a thin brushed-metal line along the shelf's front edge
+    mb.box((cxp, SCR_Y - 0.012, z_top - 0.026), (w - 0.02, 0.004, 0.004), "Alu")
+
+
+def _long_panel(mb, root, tip, st):
+    """The display glass, window to centre: a piano-black frame with
+    rounded ends, a dark glass face, a glare hood over the gauge part and
+    hairline separators between the three screens. The game draws the
+    live pictures at the Side_C / Cluster_C / Nav_C empties."""
+    cxp = (PANEL_L + PANEL_R) / 2
+    hw = (PANEL_R - PANEL_L) / 2
     s0 = len(mb.verts)
-    loft(mb, [(0.0, 0.0, 0.36, 0.072), (0.024, 0.0, 0.36, 0.072)], "Gloss", segs=48, n=9.0)
-    loft(mb, [(-0.0015, 0.0, 0.348, 0.062), (0.001, 0.0, 0.348, 0.062)], "Screen", segs=48, n=9.0)
-    xform_since(mb, s0, tip, (0.05, 0.80, -0.218))
-    mb.box((0.05, 0.86, -0.31), (0.2, 0.06, 0.10), "Dash")   # stem, behind the display
-    screen_empty("Cluster_C", (0.05, 0.796, -0.218), (0.696, 0.124), root)
+    loft(mb, [(0.0, 0.0, hw + 0.012, PANEL_HH + 0.012), (0.022, 0.0, hw + 0.012, PANEL_HH + 0.012)],
+         "Gloss", segs=72, n=14.0)
+    loft(mb, [(-0.0015, 0.0, hw, PANEL_HH), (0.001, 0.0, hw, PANEL_HH)], "Screen", segs=72, n=14.0)
+    # hairline gaps between the screens, as on a real multi-screen glass
+    for x in (-SCR_HW - 0.012, SCR_HW + 0.012, NAV_R + 0.012):
+        mb.box((x - cxp, -0.0022, 0.0), (0.004, 0.001, PANEL_HH * 1.9), "Gloss")
+    # glare hood: a thin soft-touch brow over the gauges, with side cheeks
+    # (sits right on the frame's top edge: no gap, so it reads as one moulding)
+    hood_w = 2 * SCR_HW + 0.06
+    mb.box((-cxp, 0.04, PANEL_HH + 0.012), (hood_w, 0.09, 0.016), "Dash")
+    tube(mb, (-cxp - hood_w / 2, -0.004, PANEL_HH + 0.014), (-cxp + hood_w / 2, -0.004, PANEL_HH + 0.014),
+         0.008, "Dash", segs=8)
+    # a small driver-monitor camera in the middle of the brow
+    k = len(mb.verts)
+    mb.revolve([(0.007, 0.0), (0.007, 0.004), (0.005, 0.005), (0.001, 0.005)], 16, "Trim")
+    xform_since(mb, k, Matrix.Rotation(math.pi / 2, 3, "X"), (-cxp, -0.006, PANEL_HH + 0.003))
+    xform_since(mb, s0, tip, (cxp, SCR_Y, SCR_Z))
+    _screen_stand(mb)
+    h = 2 * PANEL_HH - 0.012
+    screen_empty("Panel_C", (cxp, SCR_Y - 0.003, SCR_Z), (2 * hw, 2 * PANEL_HH), root)   # black behind all three
+    screen_empty("Side_C", (SIDE_X, SCR_Y - 0.0065, SCR_Z), ((-SCR_HW) - PANEL_L - 0.03, h), root)
+    screen_empty("Cluster_C", (SCR_X, SCR_Y - 0.0065, SCR_Z), (2 * SCR_HW - 0.01, h), root)
+    screen_empty("Nav_C", (NAV_X, SCR_Y - 0.0065, SCR_Z), (NAV_R - SCR_HW - 0.03, h), root)
 
 
 def _roof_lining(mb, cx):
@@ -2160,22 +2213,8 @@ def build_cockpit_car(mats, style="car"):
     # display leaning back. The gauges on it are live, drawn by the game at
     # the Cluster_C empty (cockpit.gd).
     tip = Matrix.Rotation(math.radians(-20), 3, "X")
-    if st["cluster"] == "wide":
-        _wide_cluster(mb, root, tip, st)
-    else:
-        # A slim floating display: piano-black bezel with rounded corners,
-        # a dark glass face, on a short stem.
-        s0 = len(mb.verts)
-        loft(mb, [(0.0, 0.0, 0.29, 0.098), (0.03, 0.0, 0.29, 0.098)], "Gloss", segs=48, n=9.0)
-        loft(mb, [(-0.0015, 0.0, 0.278, 0.088), (0.001, 0.0, 0.278, 0.088)], "Screen", segs=48, n=9.0)
-        xform_since(mb, s0, tip, (0, 0.80, -0.218))
-        mb.box((0, 0.86, -0.31), (0.16, 0.06, 0.10), "Dash")   # stem, behind the display
-        # A digital instrument display (live gauges drawn by the game).
-        screen_empty("Cluster_C", (0, 0.796, -0.218), (0.556, 0.176), root)
-    # Centre screen, vents, console.
-    mb.box((cx, 0.74, -0.27), (0.26, 0.012, 0.15), "Trim", rot=Matrix.Rotation(-0.35, 3, "X"))
-    mb.box((cx, 0.733, -0.269), (0.24, 0.004, 0.13), "Screen", rot=Matrix.Rotation(-0.35, 3, "X"))
-    mb.box((cx, 0.76, -0.33), (0.12, 0.04, 0.05), "Trim")  # screen stand
+    _long_panel(mb, root, tip, st)
+    # Centre console (the map moved up into the long display glass).
     mb.box((cx, 0.45, -0.66), (0.26, 0.5, 0.16), "Dash")
     # Door top and window sill on the driver's side.
     extrude_x(mb, [(0.0, -0.75), (0.0, -0.40), (0.05, -0.36), (0.6, -0.38), (0.6, -0.75)], -0.74, -0.62, "Dash", 2)
@@ -2186,12 +2225,14 @@ def build_cockpit_car(mats, style="car"):
     tube(mb, (1.54, 1.02, -0.42), (1.42, 0.62, 0.30), 0.055, "Headliner", r2=0.045)
     _roof_lining(mb, cx)
     # Bonnet beyond the screen, and the wipers parked at its base.
-    loft_x(mb, [(1.22, -0.60, 0.86, 0.06), (1.8, -0.625, 0.88, 0.07), (2.5, -0.68, 0.82, 0.06),
+    # (it starts clear of the dash's front face: its back edge used to show
+    # under the dash as a thin paint-coloured line behind the hands)
+    loft_x(mb, [(1.30, -0.60, 0.86, 0.06), (1.8, -0.625, 0.88, 0.07), (2.5, -0.68, 0.82, 0.06),
                 (2.85, -0.73, 0.66, 0.04)], "Paint", cx=cx, n=5.0)
     for x in (cx - 0.35, cx + 0.2):
         tube(mb, (x, 1.24, -0.46), (x + 0.42, 1.26, -0.47), 0.008, "Trim", segs=6)
     _cabin_details(mb, cx, root)
-    if st["ambient"]:   # thin lit strip along the dash face and into the doors
+    if False and st["ambient"]:   # (removed: the thin lit line behind the hands, playtest)
         for x0, x1 in ((-0.82, -0.10), (0.10, 1.56)):
             mb.box(((x0 + x1) / 2, 0.594, -0.478), (x1 - x0, 0.008, 0.005), "Ambient")
         for x in (-0.70, 1.44):

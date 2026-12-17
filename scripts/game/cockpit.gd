@@ -253,10 +253,13 @@ var _speed_label: Label3D
 var _unit_label: Label3D
 var _gear_label: Label3D
 var _dist := 0.0
+var _clock_label: Label3D
+var _clock_t := 0.0
 func _build_instruments() -> void:
 	_cluster_mat = null
 	_nav_mat = null
 	_speed_label = null
+	_clock_label = null
 	if bike:
 		return
 	# The screens lean back 20 degrees: their face points up a little, at the driver.
@@ -264,6 +267,15 @@ func _build_instruments() -> void:
 	var up := Vector3(0, cos(deg_to_rad(20.0)), -sin(deg_to_rad(20.0)))
 	var face := Basis(up.cross(n), up, n)
 	var accent := _marker.lightened(0.1)
+	# One black face behind the whole long display glass: the bare glass
+	# between the screens mirrored the sky as pale frames.
+	var pc: Node3D = _model.find_child("Panel_C", true, false)
+	if pc:
+		var black := StandardMaterial3D.new()
+		black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		black.albedo_color = Color(0.008, 0.009, 0.012)
+		_screen_quad(Vector2(absf(pc.scale.x), absf(pc.scale.y)) * 0.995,
+				Transform3D(face, _to_cockpit(pc).origin - _model.position), black)
 	var c: Node3D = _model.find_child("Cluster_C", true, false)
 	if c:
 		var sz := Vector2(absf(c.scale.x), absf(c.scale.y))
@@ -295,6 +307,29 @@ func _build_instruments() -> void:
 		_nav_mat.set_shader_parameter("aspect", ns.x / ns.y)
 		_nav_mat.set_shader_parameter("accent", accent)
 		_screen_quad(ns, Transform3D(face, _to_cockpit(nv).origin - _model.position), _nav_mat)
+	# The window end of the long display: the time and the outside
+	# temperature, small and quiet, as on a real car's screen.
+	var sd: Node3D = _model.find_child("Side_C", true, false)
+	if sd:
+		var h := absf(sd.scale.y)
+		var sxf := Transform3D(face, _to_cockpit(sd).origin - _model.position)
+		# the lit screen face (dark, like the gauges' background): without it
+		# the bare glass mirrored the sky and read as a blank pale pane
+		var bg := StandardMaterial3D.new()
+		bg.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bg.albedo_color = Color(0.018, 0.022, 0.03)
+		_screen_quad(Vector2(absf(sd.scale.x), h), sxf, bg)
+		_clock_label = _screen_label(int(h * 1500.0), Color(0.93, 0.95, 1.0))
+		_clock_label.position = sxf * Vector3(0.0, h * 0.1, 0.002)
+		var temp := _screen_label(int(h * 1000.0), Color(0.6, 0.65, 0.72))
+		temp.text = "18°C"
+		temp.position = sxf * Vector3(0.0, -h * 0.24, 0.002)
+		var line := _screen_label(int(h * 600.0), accent)
+		line.text = "—"
+		line.position = sxf * Vector3(0.0, -h * 0.05, 0.002)
+		for l in [_clock_label, temp, line]:
+			l.basis = face
+		_set_clock()
 
 
 func _screen_quad(size: Vector2, xf: Transform3D, mat: Material) -> void:
@@ -341,6 +376,16 @@ func _update_instruments(dt: float, speed_frac: float, rpm: float, gear: int, sp
 	_speed_label.text = parts[0] if parts.size() > 0 else ""
 	_unit_label.text = parts[1] if parts.size() > 1 else ""
 	_gear_label.text = str(gear)
+	_clock_t += dt
+	if _clock_t > 1.0:
+		_clock_t = 0.0
+		_set_clock()
+
+
+func _set_clock() -> void:
+	if _clock_label:
+		var t := Time.get_time_dict_from_system()
+		_clock_label.text = "%02d:%02d" % [t["hour"], t["minute"]]
 
 
 func _set_left_mirror_source() -> void:

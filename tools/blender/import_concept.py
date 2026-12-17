@@ -195,6 +195,17 @@ rest = [n for n in rest if n not in gl]
 dt = pick(("Headlight", "Taillight", "TailLens", "Plate"))
 details = join(live(dt), "Details")
 rest = [n for n in rest if n not in dt]
+# The concept's own slim tail lamps along the deck edge go (playtest: "the
+# Vanta has 4 back lights, I only want one: remove the top ones"); the
+# lamps are the new ones on the tail panel, built further down.
+if details:
+    _bm = bmesh.new(); _bm.from_mesh(details.data)
+    _names = [m.name if m else "" for m in details.data.materials]
+    _gone = [f for f in _bm.faces if f.material_index < len(_names)
+             and _names[f.material_index].split(".")[0] in ("G_Taillight", "G_TailLens", "Taillight", "TailLens")]
+    bmesh.ops.delete(_bm, geom=_gone, context="FACES")
+    _bm.to_mesh(details.data); _bm.free()
+    print("concept: removed %d top tail-lamp faces" % len(_gone))
 body = join(live(rest), "Body")
 
 # 6. face +Y, scale to the Vanta's length, tyres on the ground, centred
@@ -407,7 +418,47 @@ def rear_wing(hw=0.62, yl=-1.83, chord=0.24, lift=0.15, post_x=0.40):
     return join(parts, "RearWing") if len(parts) > 1 else parts[0]
 
 
-extra.append(rear_wing())
+# playtest: "make the spoiler wider and higher" (was hw 0.62, lift 0.15, chord 0.24)
+extra.append(rear_wing(hw=0.82, chord=0.30, lift=0.27, post_x=0.50))
+
+
+def rear_patch(name, x0, x1, z0, z1, mat_name, nx=16, nz=3, off=0.005, slant=0.0):
+    """A thin panel laid on the back of the car: every corner is found by a
+    ray from behind, so it follows the curved tail. slant lifts the top edge
+    towards the outer end (|x| = x1), for lamps that sweep up at the corners."""
+    verts, faces = [], []
+    for i in range(nx + 1):
+        x = x0 + (x1 - x0) * i / nx
+        k = (abs(x) - min(abs(x0), abs(x1))) / max(1e-6, abs(abs(x1) - abs(x0)))
+        for j in range(nz + 1):
+            z = z0 + (z1 + slant * k - z0) * j / nz
+            h = bvh.ray_cast(Vector((x, -4.0, z)), Vector((0, 1, 0)))
+            y = h[0].y if h[0] is not None else -2.0
+            verts.append((x, y - off, z))
+    for i in range(nx):
+        for j in range(nz):
+            a0 = i * (nz + 1) + j
+            faces.append((a0, a0 + nz + 1, a0 + nz + 2, a0 + 1))
+    o = mesh_from(name, verts, faces, mat_name)
+    for poly in o.data.polygons:   # face out of the back of the car
+        if poly.normal.y > 0:
+            poly.flip()
+    return o
+
+
+# The tail (playtest: "fix the back of the Vanta, fix the lights"): proper
+# lamp clusters at both corners, sweeping up at the outer ends, joined by a
+# slim light bar across the back, like a modern coupe. Both use the red lens
+# material (the bright tail-lamp one washed out to peach over a big area).
+for sg in (1, -1):
+    extra.append(rear_patch("TailCorner", sg * 0.46, sg * 0.84, 0.765, 0.845, "TailLens", nx=12, nz=4, slant=0.03))
+    extra.append(rear_patch("TailCornerTrim", sg * 0.44, sg * 0.86, 0.75, 0.86, "Gloss", nx=12, nz=4, off=0.003, slant=0.03))
+    # a thin bright LED line along the top of each lamp and down its outer
+    # end, like a modern light signature (the night flares sit on these)
+    extra.append(rear_patch("TailLED", sg * 0.49, sg * 0.82, 0.828, 0.838, "Taillight", nx=12, nz=1, off=0.008, slant=0.028))
+    extra.append(rear_patch("TailLEDEnd", sg * 0.80, sg * 0.82, 0.775, 0.862, "Taillight", nx=1, nz=4, off=0.008))
+extra.append(rear_patch("TailBar", -0.46, 0.46, 0.795, 0.818, "TailLens", nx=24, nz=1))
+extra.append(rear_patch("TailBarTrim", -0.46, 0.46, 0.785, 0.828, "Gloss", nx=24, nz=1, off=0.003))
 
 # window trim: trace the side windows as seen from the side (where the side
 # glass shows next to the body), and lay a 2 cm bright strip along that outline

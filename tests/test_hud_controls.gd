@@ -155,48 +155,29 @@ func test_arrows_horn_button() -> void:
 	h.free()
 
 
-func test_gas_button_fires_and_stays_off_the_pedals() -> void:
-	for mode in ["buttons", "wheel", "tilt"]:
-		var h := Hud.new()
-		t.root.add_child(h)
-		h.set_controls(mode, false)
-		h.show_playing()
-		h.turbo_cans = 0
-		var fired := [false]
-		h.turbo_pressed.connect(func(): fired[0] = true)
-		var tr: Rect2 = h._turbo_rect()
-		for pr: Rect2 in h._pedal_rects().values():
-			if mode != "tilt" or pr == h._pedal_rects()["brake"]:
-				t.check(not tr.intersects(pr), "%s: GAS button clear of the pedals" % mode)
-		if mode == "buttons":
-			for ar: Rect2 in h._arrow_rects().values():
-				t.check(not tr.intersects(ar), "buttons: GAS button clear of the arrows")
-		t.check(not tr.intersects(h._gauge_rect()), "%s: GAS button clear of the speedometer" % mode)
-		_touch(h, 0, h._turbo_center(), true)
-		t.check(fired[0], "%s: tapping GAS buys / fires turbo gas" % mode)
-		t.check(not h.gas_held and not h.brake_held, "%s: and presses no pedal" % mode)
-		h.clear_touches()
-		h.free()
-
-
-## Automatic gas: the BOOST pedal stands beside the brake, never on it,
-## never on the speedometer (only two pedals on screen).
-func test_boost_pedal_with_automatic_gas() -> void:
-	for mode in ["buttons", "wheel", "tilt"]:
-		var h := Hud.new()
-		t.root.add_child(h)
-		h.set_controls(mode, true)
-		h.show_playing()
-		h.turbo_cans = 0
-		var fired := [false]
-		h.turbo_pressed.connect(func(): fired[0] = true)
-		var tr: Rect2 = h._turbo_rect()
-		t.check(not tr.intersects(h._pedal_rects()["brake"]), "%s auto: BOOST clear of the brake" % mode)
-		t.check(not tr.intersects(h._gauge_rect()), "%s auto: BOOST clear of the speedometer" % mode)
-		if mode == "buttons":
-			for ar: Rect2 in h._arrow_rects().values():
-				t.check(not tr.intersects(ar), "buttons auto: BOOST clear of the arrows")
-		_touch(h, 0, h._turbo_center(), true)
-		t.check(fired[0] and not h.brake_held, "%s auto: tapping BOOST fires it, no brake" % mode)
-		h.clear_touches()
-		h.free()
+func test_boost_button_fires_and_stays_clear() -> void:
+	for auto in [false, true]:
+		for mode in ["buttons", "wheel", "tilt"]:
+			var h := Hud.new()
+			t.root.add_child(h)
+			h.set_controls(mode, auto)
+			h.show_playing()
+			h.turbo_cans = 0
+			var fired := [false]
+			h.turbo_pressed.connect(func(): fired[0] = true)
+			var tr: Rect2 = h._turbo_rect()
+			var tag := "%s%s" % [mode, " auto" if auto else ""]
+			for pr: Rect2 in h._pedal_rects().values():
+				t.check(not tr.intersects(pr), "%s: BOOST clear of the pedals" % tag)
+			t.check(not tr.intersects(h._gauge_rect()), "%s: BOOST clear of the speedometer" % tag)
+			if mode == "buttons":
+				for ar: Rect2 in h._arrow_rects().values():
+					t.check(not tr.intersects(ar), "%s: BOOST clear of the arrows" % tag)
+			if mode == "wheel":
+				var wc: Vector2 = h._wheel_center()
+				t.check(tr.get_center().distance_to(wc) > h._wheel_radius() + tr.size.x * 0.5, "%s: BOOST clear of the wheel" % tag)
+			_touch(h, 0, h._turbo_center(), true)
+			t.check(fired[0], "%s: tapping BOOST fires it" % tag)
+			t.check(not h.gas_held and not h.brake_held, "%s: and presses no pedal" % tag)
+			h.clear_touches()
+			h.free()

@@ -70,6 +70,12 @@ var _tail_slots: Array = []           # [MeshInstance3D, surface]
 var _brake3_slots: Array = []         # third brake light: [MeshInstance3D, surface], lit only when braking
 var _blinkers: Array[MeshInstance3D] = []
 var _siren: OmniLight3D               # police light bar glow, only on the patrol car
+## Road quads this vehicle added to itself (contact shadow, tail-lamp streak,
+## headlight pool). Freed when the node is set up as another vehicle: they
+## used to pile up (garage browsing left car-sized dark shadows under the
+## bike; recycled traffic cars gathered more quads every reuse).
+var _extras: Array[Node] = []
+var _relight := false
 var _braking := false
 var _spin := 0.0
 var _blink_clock := 0.0
@@ -233,6 +239,17 @@ static func load_scene(id: String) -> PackedScene:
 func setup(id: String, paint: Color, with_blinkers := false) -> void:
 	if _model:
 		_model.queue_free()
+		for n in _extras:
+			if is_instance_valid(n):
+				n.queue_free()
+		_extras.clear()
+		# headlights are placed for one vehicle's lamps: rebuild them for the new one
+		var lit := not _lights.is_empty()
+		for l in _lights:
+			l.queue_free()
+		_lights.clear()
+		if lit:
+			_relight = true
 		_wheels.clear()
 		_tail_slots.clear()
 		_brake3_slots.clear()
@@ -280,7 +297,7 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		wheel_radius = waabb.size.y * 0.5
 		_wheels.append({"node": w, "base": w.transform, "steer": wname.begins_with("Wheel_F"),
 				"sign": 1.0 if w.position.x < 0.0 else -1.0})
-	_add_shadow()
+	_add_shadow()   # bikes get a small, light one (playtest: the big black patch was too much)
 	_add_wet_glow()
 	_add_flares()
 	_optimise_parts()
@@ -305,6 +322,9 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		if c != _body and c is Node3D and not String(c.name).begins_with("Wheel") \
 				and not (c as Node).is_queued_for_deletion():
 			_sway.append([c, (c as Node3D).transform])
+	if _relight:   # lights were on for the previous vehicle: same state, new lamp positions
+		_relight = false
+		set_headlights(_head_target > 0.0)
 
 
 ## Phone CPU: every surface of every car is a separate draw, and the GPU
@@ -565,7 +585,7 @@ func _add_flames() -> void:
 			_flame_base.append(q.transform)
 
 
-## Nitro burning: the exhaust flame turns blue and stays lit.
+## Boost burning: a long orange-red exhaust flame stays lit.
 func set_nitro(on: bool) -> void:
 	for m in _flames:
 		m.set_shader_parameter("nitro", 1.0 if on else 0.0)
@@ -715,7 +735,9 @@ func set_headlights(on: bool) -> void:
 		for side in ([0.0] if is_bike else [-1.0, 1.0]):
 			var l := SpotLight3D.new()
 			l.light_color = Color(1.0, 0.96, 0.88)
-			l.set_meta("energy", 22.0 if is_bike else 18.0)
+			# playtest: "at night I want the front lights on": on the dark wet
+			# road the old 18 barely showed, so the beam is clearly lit now
+			l.set_meta("energy", 44.0 if is_bike else 36.0)
 			l.spot_range = 120.0
 			l.spot_angle = 22.0
 			l.spot_attenuation = 0.6
@@ -727,13 +749,13 @@ func set_headlights(on: bool) -> void:
 			_lights.append(l)
 		var low := SpotLight3D.new()
 		low.light_color = Color(1.0, 0.95, 0.86)
-		low.set_meta("energy", 8.0)
-		low.spot_range = 35.0
-		low.spot_angle = 48.0
-		low.spot_attenuation = 0.9
+		low.set_meta("energy", 34.0)
+		low.spot_range = 40.0
+		low.spot_angle = 40.0
+		low.spot_attenuation = 0.8
 		low.shadow_enabled = false
 		low.position = Vector3(0, y, z)
-		low.rotation.x = deg_to_rad(-9.0)
+		low.rotation.x = deg_to_rad(-7.0)
 		low.light_cull_mask = BEAM_MASK
 		add_child(low)
 		_lights.append(low)
@@ -769,7 +791,9 @@ func set_body_visible(on: bool) -> void:
 		return
 	_body_shown = on
 	for c in get_children():
-		if c is Light3D or _blinkers.has(c):   # signals keep their own blink
+		if c is Light3D or (c is MeshInstance3D and _blinkers.has(c)):   # signals keep their own blink
+			continue
+		if c.has_meta("keep_in_cockpit"):   # the headlight pool still lights the road ahead
 			continue
 		if c is Node3D:
 			(c as Node3D).visible = on and (_wet_on or not (c as Node).is_in_group("wet_glow"))
@@ -786,6 +810,7 @@ func set_fill_light(on: bool) -> void:
 		_fill.omni_range = 9.0
 		_fill.omni_attenuation = 1.2
 		_fill.shadow_enabled = false
+		_fill.light_specular = 0.15   # a soft wash, not a white spot on the tail
 		add_child(_fill)
 	if _fill:
 		_fill.position = Vector3(0, height + 2.6, length * 0.5 + 2.0)
@@ -1071,8 +1096,27 @@ func _add_shadow() -> void:
 	# contact shadow: the dark under the body itself (the sun shadow does the rest),
 	# not a halo round the car
 	mesh.size = Vector2(width + 0.12, length + 0.25)
-	q.mesh = mesh
 	q.material_override = shared_material("Shadow")
+	if is_bike:
+		# A slim, soft shadow round the tyres, not the rider's arm span.
+		mesh.size = Vector2(0.62, length * 0.95)
+		if not _shared.has("ShadowBike"):
+			var mb := (shared_material("Shadow") as BaseMaterial3D).duplicate() as BaseMaterial3D
+			mb.albedo_color = Color(0, 0, 0, 0.32)
+			# Fuller than the cars' fade (most of theirs is under the body):
+			# even shade out to half way, then a soft edge, so it shows.
+			var g := Gradient.new()
+			g.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+			g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.85), Color(1, 1, 1, 0)])
+			var tex := GradientTexture2D.new()
+			tex.gradient = g
+			tex.fill = GradientTexture2D.FILL_RADIAL
+			tex.fill_from = Vector2(0.5, 0.5)
+			tex.fill_to = Vector2(0.5, 0.0)
+			mb.albedo_texture = tex
+			_shared["ShadowBike"] = mb
+		q.material_override = _shared["ShadowBike"]
+	q.mesh = mesh
 	q.rotation.x = -PI / 2
 	q.position.y = 0.06  # high enough not to flicker against the road far away
 	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1082,6 +1126,7 @@ func _add_shadow() -> void:
 	q.visibility_range_end_margin = 30.0
 	q.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(q)
+	_extras.append(q)
 
 
 ## Night, wet road: the tail lamps' red reflection, a quad on the road behind
@@ -1099,11 +1144,11 @@ func _add_wet_glow() -> void:
 	# streak read as a red glow painted on the road (playtest).
 	if not persistent_lights:
 		_add_tail_streak()
-	# ...and the pool of light the headlights throw on the road ahead (traffic:
-	# the player's car has real spot lights).
-	if persistent_lights:
-		return
-	_add_head_pool()
+	# ...and the pool of light the headlights throw on the road ahead. The
+	# player's low beams are lit in the road shader instead (player_beam:
+	# real light on the surface; the flat patch looked like fog).
+	if not persistent_lights:
+		_add_head_pool()
 
 
 func _add_tail_streak() -> void:
@@ -1121,6 +1166,7 @@ func _add_tail_streak() -> void:
 	q.visible = _wet_on
 	q.add_to_group("wet_glow")
 	add_child(q)
+	_extras.append(q)
 
 
 func _add_head_pool() -> void:
@@ -1145,6 +1191,7 @@ func _add_head_pool() -> void:
 	f.visible = _wet_on
 	f.add_to_group("wet_glow")
 	add_child(f)
+	_extras.append(f)
 
 
 ## Turns the wet-road tail-lamp reflections on (night drive) or off.
@@ -1175,7 +1222,7 @@ func _add_blinkers(aabb: AABB) -> void:
 			_blinkers.append(b)
 
 
-var _brake_lamp: OmniLight3D
+var _brake_lamp: Light3D
 func set_brake(on: bool) -> void:
 	if on == _braking:
 		return
@@ -1193,16 +1240,20 @@ func set_brake(on: bool) -> void:
 	if persistent_lights:
 		# The player's brake lamps really light the road and bumper behind
 		# them red (a light, not a painted glow); strongest in the dark.
+		# A spot at the bumper aimed back and down: it reddens the road behind,
+		# never the car's own tail (an omni there left a pink spot on the bumper).
 		if _brake_lamp == null:
-			_brake_lamp = OmniLight3D.new()
-			_brake_lamp.light_color = Color(1.0, 0.08, 0.04)
-			_brake_lamp.omni_range = 5.0
-			_brake_lamp.omni_attenuation = 1.6
-			_brake_lamp.shadow_enabled = false
-			_brake_lamp.light_specular = 0.0   # it faces away: no glint in our own rear glass
-			_brake_lamp.position = Vector3(0.0, 0.4, length * 0.5 + 1.5)
+			var sl := SpotLight3D.new()
+			sl.light_color = Color(1.0, 0.08, 0.04)
+			sl.spot_range = 6.0
+			sl.spot_angle = 55.0
+			sl.spot_attenuation = 1.2
+			sl.shadow_enabled = false
+			sl.light_specular = 0.0
+			_brake_lamp = sl
 			add_child(_brake_lamp)
-		_brake_lamp.position = Vector3(0.0, 0.4, length * 0.5 + 1.5)
+		_brake_lamp.transform = Transform3D(Basis.looking_at(Vector3(0.0, -0.8, 1.0)),
+				Vector3(0.0, 0.55, length * 0.5 + 0.15))
 		_brake_lamp.light_energy = (1.3 if _night_on else 0.3) if on else 0.0
 		_brake_lamp.visible = on
 

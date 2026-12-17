@@ -27,7 +27,12 @@ var hood_fov := 64.0
 ## Extra roll in radians, for leaning into corners on a bike.
 var lean := 0.0
 
+## Harness (--smooth-cam, store videos): no shake, no kicks, the height
+## eased, so a recording glides like a camera car.
+var smooth := false
+
 var _x := 0.0
+var _y := 0.0
 var _dist_offset := 0.0
 var _kick := Vector3.ZERO
 var _shake_t := 0.0
@@ -66,13 +71,21 @@ func follow(dt: float, target: Vector3, speed: float, top_speed: float,
 	var shake_amp := 0.012 * sf * sf + 0.06 * _trauma * _trauma
 	var shake := Vector3(sin(_shake_t * 37.0) + sin(_shake_t * 23.0) * 0.6,
 			sin(_shake_t * 41.0 + 1.3) * 0.8, 0.0) * shake_amp
+	var ty := target.y
+	if smooth:
+		shake = Vector3.ZERO
+		_kick = Vector3.ZERO
+		_y = lerpf(_y, target.y, 1.0 - exp(-4.0 * dt))
+		ty = _y
+	else:
+		_y = target.y
 	var d := distance + _dist_offset + sf * 0.5
 	# The view only slides sideways after the car, always looking straight
 	# down the road: no tilt, no swing (playtest: "the whole game is turning
 	# when I go left, I only want the car to move").
-	var pos := Vector3(_x, target.y + height - sf * 0.15, target.z + d)
+	var pos := Vector3(_x, ty + height - sf * 0.15, target.z + d)
 	global_position = pos + _kick + shake
-	look_at(Vector3(pos.x + _kick.x + shake.x, target.y + 0.85, target.z - look_ahead - sf * speed_look))
+	look_at(Vector3(pos.x + _kick.x + shake.x, ty + 0.85, target.z - look_ahead - sf * speed_look))
 	fov = lerpf(fov, base_fov + (max_fov - base_fov) * sf * sf + NITRO_FOV * boost, 1.0 - exp(-3.0 * dt))
 
 
@@ -84,6 +97,9 @@ func _follow_hood(dt: float, target: Vector3, speed: float, sf: float, lat_vel: 
 	# Road texture through the suspension: a faint high-frequency buzz.
 	var amp := 0.004 * sf + 0.035 * _trauma * _trauma
 	var shake := Vector3(sin(_shake_t * 31.0) * 0.5, sin(_shake_t * 47.0) + sin(_shake_t * 19.0) * 0.5, 0.0) * amp
+	if smooth:
+		shake = Vector3.ZERO
+		_kick = Vector3.ZERO
 	var h := atan2(lat_vel, maxf(speed, 1.0))
 	var fwd := Vector3(sin(h), 0.0, -cos(h))
 	var right := Vector3(cos(h), 0.0, sin(h))

@@ -1,4 +1,4 @@
-# FLOWLINE update 1.1 (build 66): every text and file for both stores
+# FLOWLINE update 1.1 (build 67): every text and file for both stores
 
 Copy each grey box exactly as it is. Every text fits the store's length limit.
 Work through the two parts in order; nothing else needs to be filled in.
@@ -10,19 +10,24 @@ Work through the two parts in order; nothing else needs to be filled in.
 ### 1A. New release (Test and release → Production → Create new release)
 
 1. **App bundles** → Upload → choose `C:\dev\flowline\build\flowline.aab`
-   (version code 66, version name 1.1).
-2. **Release name**: it fills in by itself as `66 (1.1)`. Leave it.
+   (version code 67, version name 1.1).
+   If Google says "version code 67 has already been used", ask Claude for a build 68.
+2. **Release name**: it fills in by itself as `67 (1.1)`. Leave it.
 3. **Release notes**: delete what is in the box and paste:
 
 ```
 <en-US>
 Big look and driving update:
+• New opening screen with music
+• Full-width digital display across the dashboard
+• Headlights that light up the road at night
+• New BOOST button for a burst of speed
 • New app icon
-• Real brake lights, turn signals and headlights
-• Easier to see the cars ahead, day and night
-• Calmer camera, steadier motorbikes
-• Tunnels with real entrances and a centre wall
-• New players start with the steering wheel
+• More natural paint, less plastic shine
+• Bike riders lean into the ride
+• Real brake lights and headlights
+• Tunnels with real entrances
+• Leaving a race from Pause still pays your coins
 • Smoother and easier on the battery
 </en-US>
 ```
@@ -59,7 +64,7 @@ A ROAD THAT CHANGES
 THREE WAYS TO DRIVE
 • Endless: how far and how fast can you go?
 • Two-way: oncoming traffic in the left lanes. Pass on the wrong side for big points.
-• Time attack: race the clock from checkpoint to checkpoint.
+• Time trial: race the clock from checkpoint to checkpoint.
 
 YOUR GARAGE
 • Cars and motorbikes to unlock, from a nimble starter to a hypercar.
@@ -67,8 +72,8 @@ YOUR GARAGE
 • Paint, rims and your own number plate.
 
 MADE FOR PHONES
-• Steering wheel, arrows or gyro (tilt) steering, gas and brake pedals or auto gas.
-• Chase, top and cockpit cameras, with your hands on the wheel.
+• Steering wheel, arrows or gyro (tilt) steering, with gas and brake pedals and a BOOST button.
+• Chase, top and cockpit cameras. In the cockpit: your hands on the wheel and a full-width digital display.
 • Battery saver mode for long drives.
 • Missions, daily rewards and levels.
 
@@ -105,7 +110,8 @@ Google review: usually a few hours, at most 1-3 days. Then players get the updat
 
 ### 2A. Make the iPhone build (Codemagic)
 
-The code is already pushed to GitHub. Go to codemagic.io → FLOWLINE → **Start new build** →
+**First:** the newest code must be on GitHub, or Codemagic builds the old version.
+Ask Claude to commit and push build 67 (Claude will not do it without your OK). Then go to codemagic.io → FLOWLINE → **Start new build** →
 branch `main` → workflow **iOS release (TestFlight)** → Start.
 About 30 minutes later the build appears in App Store Connect → TestFlight (as version 1.1).
 You can do 2B-2D while it builds.
@@ -118,19 +124,26 @@ On the app page, left column, next to "iOS App" press **+** (or "+ Version") →
 
 **Promotional Text** (can be changed any time later, no review needed):
 ```
-New: real brake lights and turn signals, better night driving and tunnels. Pass close, fill your Flow and score double. No ads, no accounts.
+New: full-width cockpit display, headlights that light the road, a BOOST button and a new look. Pass close, fill your Flow, score double. No ads.
 ```
 
 **What's New in This Version**:
 ```
 A big update to how FLOWLINE looks and drives:
+• New opening screen with music
 • New app icon
+• New BOOST button: a few seconds of extra speed when you need it
+• A full-width digital display across the dashboard: clock, gauges behind the wheel and a map
+• Headlights that really light up the road at night
+• More natural car paint with less plastic shine
+• Vanta: new tail lights and a bigger rear wing
 • Cars light up like real ones: brake lights, turn signals and headlights
 • Night driving: the cars ahead are easier to see and your headlights no longer dazzle off them
 • Calmer camera: it follows the car without tilting the whole road
-• Steadier motorbikes
+• Motorbikes: steadier, riders lean into the ride, and a soft small shadow
 • Tunnels with real entrances and a wall between the two roads
 • The car sits higher on screen so you see more of the road ahead
+• Leaving a race from the Pause menu still pays the coins you earned
 • New players start with the steering wheel (change it any time in Settings)
 • Smoother on older phones and easier on the battery
 ```
@@ -153,14 +166,14 @@ A ROAD THAT CHANGES
 • Real brake lights, turn signals and headlights on every car.
 
 SIT INSIDE THE CAR
-• A full cockpit view: dashboard, lit dials and centre screen, your hands turning the wheel.
+• A full cockpit view: a digital display across the whole dashboard, your hands turning the wheel.
 • A working rear-view mirror that shows the traffic behind you.
 • Choose your hands' skin tone in Settings.
 
 THREE WAYS TO PLAY
 • Endless: how long can you keep the Flow going?
 • Two-way: oncoming traffic on the left. Pass on the wrong side for big points.
-• Time attack: race the clock from checkpoint to checkpoint.
+• Time trial: race the clock from checkpoint to checkpoint.
 
 CARS AND MOTORBIKES
 • Cars and motorbikes, each with its own handling. Bikes lean into the turns.
@@ -212,8 +225,8 @@ If it asks about encryption it was already answered inside the app; choose "None
 This is update 1.1 of FLOWLINE: Near-Miss Drive (an offline arcade driving game).
 
 WHAT CHANGED IN 1.1
-- New app icon.
-- Visual update: working brake lights, turn signals and headlights on the cars; the camera no longer tilts with the car; more realistic tunnels.
+- New app icon and a loading screen with music at launch.
+- Visual update: a full-width digital display in the cockpit view, working brake lights, turn signals and headlights on the cars; the camera no longer tilts with the car; more realistic tunnels.
 - New installs start with the on-screen steering wheel (Settings can switch to arrows or gyro).
 - Performance and battery improvements.
 
@@ -247,11 +260,16 @@ Apple review: usually about 1-2 days. After approval it is in the App Store with
 | `apple\iphone-69-1..6.png` | 2868 × 1320 | Apple: iPhone 6.9" |
 | `apple\iphone-65-1..6.png` | 2778 × 1284 | Apple: iPhone 6.5" (only if needed) |
 | `apple\ipad-13-1..6.png` | 2752 × 2064 | Apple: iPad 13" |
-| `video\preview-iphone.mp4` | 1920 × 886, 29 s | Apple: iPhone 6.9" App Preview |
-| `video\preview-ipad.mp4` | 1600 × 1200, 29 s | Apple: iPad 13" App Preview |
-| `video\trailer-1080p.mp4` | 1920 × 1080, 29 s | YouTube (Unlisted) for Google, optional |
+| `video\preview-iphone.mp4` | 1920 × 886, 28.5 s | Apple: iPhone 6.9" App Preview |
+| `video\preview-ipad.mp4` | 1600 × 1200, 28.5 s | Apple: iPad 13" App Preview |
+| `video\trailer-1080p.mp4` | 1920 × 1080, 28.5 s | YouTube (Unlisted) for Google, optional |
+
+The pictures were re-made on 17 December 2026 with the latest look (softer paint, full-width cockpit display).
+The videos are older (16 December): they show the shinier paint and the shorter cockpit screen. They are still fine to use;
+ask Claude if you want new ones.
 
 Picture order in both stores: 1 Flow Drive near miss, 2 night city, 3 cockpit, 4 tunnel, 5 motorbike, 6 garage.
+The cars in the pictures and videos are the Vortex and the Solstice (no Vanta); the icon is a red Vortex. The videos are recorded with a steady camera and blend from clip to clip.
 
 The videos are only on this PC (they are too big for GitHub). They can be remade with
 `tools/art/make_store_video.py`. The pictures with `tools/art/make_store_shots.py`, the icon and

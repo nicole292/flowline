@@ -46,7 +46,7 @@ void fragment() {
 	ALBEDO = tint.rgb * cover;   // (premultiplied)
 	ROUGHNESS = 0.05;
 	METALLIC = 0.0;
-	SPECULAR = 0.5;
+	SPECULAR = 0.22;
 	EMISSION = env * refl * COLOR.r;
 	ALPHA = cover;
 }

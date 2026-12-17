@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: Google backup keeps only the player's progress
+     (save.json in user://), never the big shader caches. -->
+<full-backup-content>
+    <include domain="file" path="save.json" />
+</full-backup-content>

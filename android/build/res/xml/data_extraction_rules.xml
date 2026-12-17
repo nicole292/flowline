@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: the player's progress (save.json in user://) goes to the
+     Google backup and moves to a new phone; nothing else (shader caches). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="save.json" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="save.json" />
+    </device-transfer>
+</data-extraction-rules>

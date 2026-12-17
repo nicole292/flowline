@@ -83,10 +83,10 @@ const PAINTS := [
 const FINISHES := [
 	# [name, base-coat metallic, base-coat roughness, clear coat, pearl]: the base
 	# coat is rough (pigment, flakes); the shine is the clear coat on top
-	["Gloss", 0.05, 0.42, 1.0, 0.0],
-	["Metallic", 0.55, 0.36, 1.0, 0.0],
+	["Gloss", 0.05, 0.5, 1.0, 0.0],
+	["Metallic", 0.55, 0.44, 1.0, 0.0],
 	["Matte", 0.0, 0.72, 0.1, 0.0],
-	["Pearl", 0.3, 0.34, 1.0, 1.0],
+	["Pearl", 0.3, 0.42, 1.0, 1.0],
 ]
 
 ## Liveries (cars only): [name, black roof, racing stripes].

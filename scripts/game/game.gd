@@ -22,6 +22,7 @@ extends Node3D
 ##   --livery=N        garage: PAINT tab, preview livery N (none roof stripes both)
 ##   --finish=N        garage: PAINT tab, preview finish N (gloss metallic matte pearl)
 ##   --brake-at=S      brake hard for 4 s from S seconds
+##   --menu-at=S       press pause > MENU at S seconds (the race still pays out)
 ##   --wreck-at=M      first crash site after M metres (default 900)
 ##   --steer=MODE      buttons (arrows) | wheel | tilt (GYRO) steering
 ##   --no-hud          hide all 2D UI (clean shots for store graphics)
@@ -118,6 +119,7 @@ var _wrecks: Array[Dictionary] = []      # cars knocked aside, animated, no coll
 
 # dev harness
 var _args := {}
+var _splash: Splash   ## the opening loading screen (normal launches; harness runs skip it unless --splash)
 var _shots: Array[float] = []
 var _frame_times: PackedFloat32Array = []
 var _gpu_ms: PackedFloat32Array = []   ## --uncapped: the renderer's GPU and CPU time per frame
@@ -166,6 +168,13 @@ func _pmark(key: String) -> void:
 
 func _ready() -> void:
 	_parse_args()
+	if _args.is_empty() or _args.has("splash"):
+		_splash = Splash.new()
+		add_child(_splash)
+		if _args.has("splash-shots"):   # harness: --splash-shots=0.5,1.5,... real seconds after launch
+			for s in str(_args["splash-shots"]).split(","):
+				get_tree().create_timer(float(s)).timeout.connect(
+						_screenshot.bind("%s_splash_%04.1f.png" % [_args.get("shot-prefix", "user://shot"), float(s)]))
 	_setup_input()
 	# No software frame cap anywhere: V-Sync paces frames to the screen.
 	# (Android used to be capped at 60 by a timer; on 90/120 Hz phones that
@@ -276,6 +285,7 @@ func _ready() -> void:
 	var layer := CanvasLayer.new()
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	layer.visible = not _args.has("no-hud")
+	camera.smooth = _args.has("smooth-cam")
 	add_child(layer)
 	_fx = ColorRect.new()
 	_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -328,6 +338,8 @@ func _ready() -> void:
 
 	_reset_player()
 	_enter_menu()
+	if _splash:
+		_splash.progress(0.45)
 	_warm_up.call_deferred()
 	if _args.has("screen"):
 		menu._g_tab = _args.get("tab", menu._g_tab)  # harness: upgrade | paint | rims | plate
@@ -548,6 +560,7 @@ func _reset_player() -> void:
 func _enter_menu() -> void:
 	state = State.MENU
 	RenderingServer.global_shader_parameter_set("car_street", Vector4.ZERO)   # the garage: no street to mirror
+	RenderingServer.global_shader_parameter_set("player_beam", Vector4.ZERO)
 	_mark_driving(false)
 	get_tree().paused = false
 	Engine.time_scale = 1.0
@@ -641,12 +654,22 @@ func start_run(m := "endless", e := "day") -> void:
 
 
 func restart() -> void:
+	_bank_unfinished_run()
 	state = State.RESULTS
 	start_run(mode, env)
 
 
 func _quit_to_menu() -> void:
+	_bank_unfinished_run()
 	_enter_menu()
+
+
+## Leaving a race through the pause menu (MENU or RESTART) keeps what it
+## earned: cash, XP, distance, missions (playtest: "make sure the game saves
+## old data"). Races that ended already (results screen) were paid then.
+func _bank_unfinished_run() -> void:
+	if (state == State.PLAYING or state == State.PAUSED) and score != null and score.distance > 1.0:
+		_bank_run()
 
 
 ## Safe graphics: a marker file exists only while a run is actively being
@@ -771,7 +794,7 @@ func _on_spawn(a: TrafficSim.Agent) -> void:
 ## A traffic colour plus a finish: some solid, some metallic.
 func _paint_traffic(v: CarVisual) -> void:
 	v.set_paint(_next_paint())
-	v.set_finish(randf_range(0.0, 0.55), randf_range(0.36, 0.5))  # not sim.rng: keeps seeded traffic the same
+	v.set_finish(randf_range(0.0, 0.55), randf_range(0.44, 0.58))  # not sim.rng: keeps seeded traffic the same
 
 
 func _next_paint() -> Color:
@@ -963,6 +986,8 @@ func _warm_up() -> void:
 	cockpit.position = Vector3.ZERO
 	cockpit.visible = _cockpit_on
 	crash_fx.stop()
+	if is_instance_valid(_splash):
+		_splash.progress(1.0)
 
 
 func _release_view(type_index: int, v: CarVisual) -> void:
@@ -1409,7 +1434,7 @@ func _reset_nitro() -> void:
 	player_view.set_nitro(false)
 	_turbo_t = 0.0
 	model.turbo = 0.0
-	hud.turbo_cans = -1   # no BOOST button on screen (playtest: "remove that boost button")
+	hud.turbo_cans = save.turbo_cans   # the round BOOST button (playtest: "add a boost button")
 	hud.turbo_price = SaveData.TURBO_PRICE
 	hud.turbo_can_buy = save.cash >= SaveData.TURBO_PRICE
 	hud.turbo_active = false
@@ -1433,6 +1458,7 @@ func _fire_turbo() -> void:
 		return
 	save.save_to_disk()
 	_turbo_t = TURBO_TIME
+	hud.turbo_cans = save.turbo_cans
 	hud.turbo_can_buy = save.cash >= SaveData.TURBO_PRICE
 	audio.flow_started()
 	camera.kick(0.5, 0.0)
@@ -1441,11 +1467,18 @@ func _fire_turbo() -> void:
 
 
 func _update_turbo(dt: float) -> void:
+	if _args.has("menu-at") and _run_time >= float(_args["menu-at"]):
+		_args.erase("menu-at")
+		set_paused(true)
+		_quit_to_menu()
+		print("MENU-AT cash=%d xp=%d runs=%d" % [save.cash, save.xp, save.runs])
+		return
 	if _args.has("turbo-at") and _run_time >= float(_args["turbo-at"]):
 		_args.erase("turbo-at")   # harness: a free can, burnt at S seconds
 		save.turbo_cans += 1
 		_fire_turbo()
-	# (the T key no longer fires it either: with no button it would spend cash unseen)
+	if Input.is_action_just_pressed("turbo"):
+		_fire_turbo()
 	if _turbo_t > 0.0:
 		_turbo_t = maxf(0.0, _turbo_t - dt)
 	var target := minf(1.0, _turbo_t / 0.6) if _turbo_t > 0.0 else 0.0
@@ -1526,6 +1559,11 @@ func _drive(dt: float) -> void:
 	_street_city = move_toward(_street_city, city_now, dt * 0.5)
 	RenderingServer.global_shader_parameter_set("car_street", Vector4(HighwayWorld.BARRIER_X + 10.0,
 			HighwayWorld.OPP_CENTER - HighwayWorld.BARRIER_X - 9.0, _street_city, 1.0 if world.is_night else 0.0))
+	# The player's low beams light the road in the road shader (real light on
+	# the surface, not a patch drawn on top).
+	var nose := player_root.transform * Vector3(0.0, 0.0, -player_view.length * 0.5)
+	RenderingServer.global_shader_parameter_set("player_beam", Vector4(nose.x, nose.z,
+			player_root.rotation.y, (0.0 if not _lights_on else (-0.85 if player_view.is_bike else 1.0))))
 	# Paint stops mirroring the sky inside tunnels.
 	var refl := world.car_reflect * (1.0 - 0.75 * world.tunnel_t)
 	if absf(refl - _paint_refl) > 0.01:
@@ -1660,9 +1698,7 @@ func _vibrate(ms: int) -> void:
 		Input.vibrate_handheld(ms)
 
 
-var _signal_dir := 0      ## player's turn signal side (-1 left, 1 right)
-var _signal_t := 0.0      ## seconds it keeps blinking after the steer
-const VIEW_YAW := 0.55   ## how far the car visibly turns into a lane change
+const VIEW_YAW := 0.3    ## how far the car visibly turns into a lane change (was 0.55: "the car swings too much")
 
 
 func _update_player_view(dt: float, brake: float) -> void:
@@ -1670,18 +1706,12 @@ func _update_player_view(dt: float, brake: float) -> void:
 	# The car only points about half as far into a lane change as it really
 	# slides (calmer to watch); the driving itself is unchanged.
 	player_root.transform = Transform3D(Basis(Vector3.UP, -model.heading() * (VIEW_YAW * 0.5 if player_view.is_bike else VIEW_YAW)), Vector3(model.x, 0, player_z))
-	var roll := clampf(model.lat_accel * 0.0025, -0.04, 0.04)
+	var roll := clampf(model.lat_accel * 0.0012, -0.02, 0.02)   # half the old body roll: a stiller car
 	var pitch := clampf(model.long_accel * 0.0045, -0.065, 0.035)   # nose dives harder under braking
 	player_view.animate(dt, model.speed, -model.steer_input * 0.22, roll, pitch)
 	player_view.set_brake(brake > 0.0)
-	# Turn signal on the side you steer to, blinking on a moment after, like
-	# a driver signalling a lane change.
-	if absf(model.steer_input) > 0.3:
-		_signal_dir = int(signf(model.steer_input))
-		_signal_t = 1.1
-	else:
-		_signal_t = maxf(0.0, _signal_t - dt)
-	player_view.set_blinker(_signal_dir if _signal_t > 0.0 else 0, dt)
+	# No turn signals on the player's car (playtest: "remove the lights when
+	# turning left or right"); the brake lamps still work.
 	if _cockpit_on:
 		var kmh := model.speed * 3.6
 		cockpit.update(model.steer_input, model.speed / model.top_speed, audio.engine_rpm(), audio.gear_number(),
@@ -1927,17 +1957,11 @@ func _finish_run(reason: String) -> void:
 	state = State.RESULTS
 	hud.set_timer(-1.0, 0.0)
 	hud.set_bonus("")
-	var rw := Progression.run_rewards(score.score, score.distance, score.near_misses, mode, score.crashes)
 	var prev_best := int(save.best_by_mode.get(mode, 0))
-	var rec := save.record_run(mode, int(score.score), score.distance, score.near_misses,
-			int(rw["cash"]), int(rw["xp"]), score.overtakes)
-	var done := save.apply_missions({
-		"near_misses": score.near_misses, "distance_km": int(score.distance / 1000.0),
-		"top_kmh": int(score.top_speed * 3.6), "flow_drives": score.flow_activations,
-		"overtakes_total": score.overtakes, "twoway_m": int(score.oncoming_distance),
-		"checkpoints": _checkpoints, "best_streak": score.best_streak,
-	})
-	save.save_to_disk()
+	var bank := _bank_run()
+	var rw: Dictionary = bank["rw"]
+	var rec: Dictionary = bank["rec"]
+	var done: Array = bank["done"]
 	var mph := hud.mph
 	var stats := [
 		["Score", UiTheme.money(int(score.score))],
@@ -1960,6 +1984,21 @@ func _finish_run(reason: String) -> void:
 				Color(0.45, 0.95, 0.6)])
 	var head := "NEW BEST!" if rec["best"] and prev_best > 0 else reason
 	hud.show_results(stats, head, extras)
+
+
+## Pays the race into the save (cash, XP, records, missions) and writes it.
+func _bank_run() -> Dictionary:
+	var rw := Progression.run_rewards(score.score, score.distance, score.near_misses, mode, score.crashes)
+	var rec := save.record_run(mode, int(score.score), score.distance, score.near_misses,
+			int(rw["cash"]), int(rw["xp"]), score.overtakes)
+	var done := save.apply_missions({
+		"near_misses": score.near_misses, "distance_km": int(score.distance / 1000.0),
+		"top_kmh": int(score.top_speed * 3.6), "flow_drives": score.flow_activations,
+		"overtakes_total": score.overtakes, "twoway_m": int(score.oncoming_distance),
+		"checkpoints": _checkpoints, "best_streak": score.best_streak,
+	})
+	save.save_to_disk()
+	return {"rw": rw, "rec": rec, "done": done}
 
 
 # ------------------------------------------------------------------ autopilot
