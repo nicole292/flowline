@@ -62,7 +62,10 @@ workflows:
     integrations:
       app_store_connect: Elishakov ASC key
     environment:
-      xcode: latest
+      # Xcode 26, not "latest": built with Xcode 27 the app has to use iOS's
+      # newer scene start-up or it stays on its launch picture on iOS 27
+      # (1.1 from Xcode 27.2: fresh installs never opened).
+      xcode: 26.4
       ios_signing:
         distribution_type: app_store
         bundle_identifier: com.elishakov.flowline

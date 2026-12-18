@@ -682,13 +682,15 @@ func _draw_wheel() -> void:
 	var r := _wheel_radius()
 	var held := _wheel_touch != -1
 	var ang := clampf(_wheel_angle + external_steer * WHEEL_LOCK, -WHEEL_LOCK, WHEEL_LOCK)
-	var line := Color(1, 1, 1, 0.9 if held else 0.6)
-	var fill := Color(1, 1, 1, 0.14) if held else Color(0.03, 0.035, 0.045, 0.3)
+	# A solid black wheel (playtest: "make the wheel black"), its edges a soft
+	# grey line so it still reads over a dark road; a touch lighter when held.
+	var line := Color(1, 1, 1, 0.38 if held else 0.22)
+	var fill := Color(0.085, 0.09, 0.1, 0.96) if held else Color(0.03, 0.032, 0.038, 0.92)
 	var w := maxf(2.0, 2.0 * _k())
 	var ro := r * 0.95      # rim, outer and inner edge
 	var ri := r * 0.74
 	ci.draw_set_transform(_wheel_center(), ang, Vector2.ONE)
-	# The rim as a glass ring, flat at the bottom like a sports wheel.
+	# The rim as a black ring, flat at the bottom like a sports wheel.
 	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, 0.0, TAU, 72, fill, ro - ri, true)
 	ci.draw_arc(Vector2.ZERO, ro, 0.0, TAU, 72, line, w, true)
 	ci.draw_arc(Vector2.ZERO, ri, 0.0, TAU, 72, line, w, true)
@@ -705,7 +707,7 @@ func _draw_wheel() -> void:
 	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 6, Color(1, 1, 1, 0.85), ro - ri - w * 2.0, true)
 	# Hub = horn.
 	var hub := r * 0.3
-	ci.draw_circle(Vector2.ZERO, hub, Color(1, 1, 1, 0.2) if horn_held else fill)
+	ci.draw_circle(Vector2.ZERO, hub, Color(0.16, 0.17, 0.19, 0.96) if horn_held else fill)
 	ci.draw_arc(Vector2.ZERO, hub, 0.0, TAU, 40, line, w, true)
 	_draw_horn_icon(hub * 0.6, Color(1, 1, 1, 0.95) if horn_held else Color(1, 1, 1, 0.6))
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

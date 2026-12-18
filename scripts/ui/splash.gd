@@ -13,6 +13,10 @@ const MEDIUM := preload("res://assets/fonts/BarlowSemiCondensed-Medium.ttf")
 const ORANGE := Color(1.0, 0.5, 0.125)
 const MIN_TIME := 2.6      ## seconds the bar takes at the least
 const FADE := 0.55
+## Never wait longer than this for loading to report in: if a step stalls or
+## fails on some phone, the game still opens (playtest: a fresh iPhone
+## install stayed on this screen).
+const MAX_WAIT := 7.0
 const TIPS := [
 	"Pass close to traffic to score double.",
 	"In Two-Way, the oncoming lanes score double.",
@@ -34,6 +38,7 @@ var _leaving := false
 
 func _ready() -> void:
 	layer = 100
+	process_mode = Node.PROCESS_MODE_ALWAYS   # keeps running even if the game pauses
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP   # no taps reach the menu underneath
@@ -114,6 +119,8 @@ func progress(p: float) -> void:
 
 func _process(dt: float) -> void:
 	_t += dt
+	if _t > MAX_WAIT:
+		_target = 1.0
 	# Slow drift closer, easing out: the car seems to roll toward you.
 	var z := 1.0 + 0.055 * (1.0 - pow(1.0 - minf(_t / 6.0, 1.0), 2.0))
 	_picture.scale = Vector2(z, z)
