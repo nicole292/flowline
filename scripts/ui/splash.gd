@@ -132,6 +132,8 @@ func _process(dt: float) -> void:
 	_pct.text = "%d%%" % int(round(_shown * 100.0))
 	if _shown >= 1.0 and not _leaving:
 		_leaving = true
+		print("[startup] %6d ms  loading screen leaving%s" % [Time.get_ticks_msec(),
+				" (timed out waiting for loading)" if _t > MAX_WAIT else ""])
 		var tw := create_tween()
 		tw.tween_interval(0.25)
 		tw.tween_property(_root, "modulate:a", 0.0, FADE)

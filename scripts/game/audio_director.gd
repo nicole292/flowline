@@ -93,7 +93,9 @@ func _ready() -> void:
 	_gates[_horn] = [0.0, 0.0, -7.0]
 	_gates[_scrape] = [0.0, 0.0, 0.0]
 	_music = _player("music", "Music", true)
-	_music.volume_db = -40.0
+	# Starts audible, under the loading screen (playtest: "add music on the
+	# loading part"): from -40 dB it took ~2 s to fade in, most of the loading.
+	_music.volume_db = -20.0
 	_music.play()
 	for i in 4:
 		var p := AudioStreamPlayer3D.new()

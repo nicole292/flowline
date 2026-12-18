@@ -166,7 +166,19 @@ func _pmark(key: String) -> void:
 	_prof_t = now
 
 
+## Start-up log: one line per stage, with milliseconds since launch, to the
+## device log (Xcode / Android logcat) and to user://logs/godot.log, which
+## the iPhone Files app can open (Files > On My iPhone > FLOWLINE > logs).
+## Playtest: fresh iPhone installs of 1.1 stayed on the launch picture; this
+## shows how far start-up gets.
+func _stage(what: String) -> void:
+	print("[startup] %6d ms  %s" % [Time.get_ticks_msec(), what])
+
+
 func _ready() -> void:
+	_stage("game script running: %s %s, %s, %s" % [OS.get_name(), OS.get_version(), OS.get_model_name(),
+			RenderingServer.get_video_adapter_name()])
+	RenderingServer.frame_post_draw.connect(func(): _stage("first frame drawn"), CONNECT_ONE_SHOT)
 	_parse_args()
 	if _args.is_empty() or _args.has("splash"):
 		_splash = Splash.new()
@@ -206,7 +218,9 @@ func _ready() -> void:
 	_phone_ui = phone or _args.has("phone")
 	_update_ui_scale()
 	get_tree().root.size_changed.connect(_update_ui_scale)
-	save.load_from_disk()
+	_stage("loading save (%s)" % ("found" if FileAccess.file_exists(save.path) else "none: fresh install"))
+	var had_save := save.load_from_disk()
+	_stage("save ready (%s), car %s" % ["loaded" if had_save else "new defaults", save.selected_car])
 	_check_last_drive()
 	if _args.has("steer"):  # harness: buttons | wheel | tilt (GYRO)
 		save.settings["controls"] = _args["steer"]
@@ -232,7 +246,9 @@ func _ready() -> void:
 	if _args.has("road-at"):
 		world.curve.offset = float(_args["road-at"])
 	add_child(world)
+	_stage("building the world")
 	world.build()
+	_stage("world built")
 	camera = ChaseCamera.new()
 	add_child(camera)
 	camera.current = true
@@ -272,7 +288,9 @@ func _ready() -> void:
 		sim.rng.seed = int(_args["seed"])
 	if _args.has("wreck-at"):
 		sim.crash_first = float(_args["wreck-at"])
+	_stage("car shown, preparing traffic")
 	_prewarm_pools()
+	_stage("traffic ready")
 
 	audio = AudioDirector.new()
 	add_child(audio)
@@ -326,6 +344,7 @@ func _ready() -> void:
 		audio.click()
 		set_paused(false)
 		_finish_run("RUN ENDED"))
+	_stage("audio and HUD ready")
 	menu = MenuUI.new()
 	menu.skip_daily = _args.has("no-daily")
 	layer.add_child(menu)
@@ -338,6 +357,7 @@ func _ready() -> void:
 
 	_reset_player()
 	_enter_menu()
+	_stage("menu ready")
 	if _splash:
 		_splash.progress(0.45)
 	_warm_up.call_deferred()
@@ -866,6 +886,7 @@ func _prewarm_pools() -> void:
 ## crash, crash site or new traffic model would hitch. So draw them all once
 ## at start-up, below the road surface where nobody can see them.
 func _warm_up() -> void:
+	_stage("warm-up started")
 	var cam := camera.global_transform
 	var fwd := -cam.basis.z
 	fwd.y = 0.0
@@ -986,6 +1007,7 @@ func _warm_up() -> void:
 	cockpit.position = Vector3.ZERO
 	cockpit.visible = _cockpit_on
 	crash_fx.stop()
+	_stage("warm-up done")
 	if is_instance_valid(_splash):
 		_splash.progress(1.0)
 
