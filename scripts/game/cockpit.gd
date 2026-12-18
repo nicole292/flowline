@@ -69,8 +69,10 @@ func build(is_bike: bool, paint: Material, id := "") -> void:
 	var own := "res://assets/vehicles/cockpit_%s.glb" % id
 	if not bike and id != "" and ResourceLoader.exists(own):
 		path = own
+	StartupLog.mark("  cockpit: loading %s" % path.get_file())
 	_model = (load(path) as PackedScene).instantiate()
 	add_child(_model)
+	StartupLog.mark("  cockpit: model placed, painting")
 	# A rider's eye sits low behind the screen: lift the bars into view.
 	_model.position = Vector3(0, 0.1, 0.04) if bike else Vector3.ZERO
 	_paint(_model, paint)
@@ -97,13 +99,17 @@ func build(is_bike: bool, paint: Material, id := "") -> void:
 		arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(arm)
 		_arms.append(arm)
+	StartupLog.mark("  cockpit: arms made, cabin shade and fill light")
 	if not bike:
 		_add_cabin_shade()
 	_add_fill()
 	for a in _arms:
 		a.layers = LAYER
+	StartupLog.mark("  cockpit: mirrors")
 	_build_mirrors()
+	StartupLog.mark("  cockpit: display and gauges")
 	_build_instruments()
+	StartupLog.mark("  cockpit: display done")
 	_wheel_angle = 0.0
 	_wheel_vel = 0.0
 	update(0.0)

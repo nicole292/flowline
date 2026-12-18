@@ -230,6 +230,12 @@ static func shared_material(key: String) -> Material:
 	return m
 
 
+## Start-up log line for the player's car only (traffic would bury it).
+func _mark(what: String) -> void:
+	if persistent_lights:
+		StartupLog.mark(what)
+
+
 static func load_scene(id: String) -> PackedScene:
 	if not _scenes.has(id):
 		_scenes[id] = load(CarCatalog.model_path(id))
@@ -258,10 +264,14 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		_blinkers.clear()
 		_plates.clear()
 	_tail_mat_on = false
-	_model = load_scene(id).instantiate()
+	_mark("  car: loading model %s" % id)
+	var scene := load_scene(id)
+	_mark("  car: model loaded (%s), placing it" % ("ok" if scene else "FAILED"))
+	_model = scene.instantiate()
 	add_child(_model)
 	_model_id = id
 	_textured = false
+	_mark("  car: paint material")
 	_paint = ShaderMaterial.new()
 	_paint.shader = PAINT_SHADER
 	_paint.set_shader_parameter("roof_y", 99.0)
@@ -272,7 +282,9 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 	var aabb := _mesh_aabb(_body)
 	if with_blinkers and not _no_merge:   # traffic (not the player's car): fewer draws, same picture
 		_merge_traffic_parts()
+	_mark("  car: materials")
 	_apply_materials(_model)
+	_mark("  car: materials done")
 	_body_base = _body.transform
 	length = aabb.size.z
 	width = aabb.size.x
@@ -297,10 +309,13 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 		wheel_radius = waabb.size.y * 0.5
 		_wheels.append({"node": w, "base": w.transform, "steer": wname.begins_with("Wheel_F"),
 				"sign": 1.0 if w.position.x < 0.0 else -1.0})
+	_mark("  car: shadow, glow, lamp flares")
 	_add_shadow()   # bikes get a small, light one (playtest: the big black patch was too much)
 	_add_wet_glow()
 	_add_flares()
+	_mark("  car: optimise parts")
 	_optimise_parts()
+	_mark("  car: exhaust")
 	_add_flames()
 	if with_blinkers:
 		_add_blinkers(aabb)
@@ -325,6 +340,7 @@ func setup(id: String, paint: Color, with_blinkers := false) -> void:
 	if _relight:   # lights were on for the previous vehicle: same state, new lamp positions
 		_relight = false
 		set_headlights(_head_target > 0.0)
+	_mark("  car: done")
 
 
 ## Phone CPU: every surface of every car is a separate draw, and the GPU

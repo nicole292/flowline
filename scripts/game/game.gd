@@ -172,7 +172,7 @@ func _pmark(key: String) -> void:
 ## Playtest: fresh iPhone installs of 1.1 stayed on the launch picture; this
 ## shows how far start-up gets.
 func _stage(what: String) -> void:
-	print("[startup] %6d ms  %s" % [Time.get_ticks_msec(), what])
+	StartupLog.mark(what)
 
 
 func _ready() -> void:
@@ -252,15 +252,18 @@ func _ready() -> void:
 	camera = ChaseCamera.new()
 	add_child(camera)
 	camera.current = true
+	_stage("camera added")
 	cockpit = Cockpit.new()
 	cockpit.visible = false
 	camera.add_child(cockpit)
+	_stage("cockpit node added")
 
 	player_root = Node3D.new()
 	add_child(player_root)
 	player_view = CarVisual.new()
 	player_view.persistent_lights = true
 	player_root.add_child(player_view)
+	_stage("player car node added")
 	# Showroom turntable under the car on the home and garage screens.
 	_showroom = MeshInstance3D.new()
 	var disc := PlaneMesh.new()
@@ -272,6 +275,7 @@ func _ready() -> void:
 	_showroom.position.y = 0.015
 	_showroom.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	player_root.add_child(_showroom)
+	_stage("turntable added, showing the car")
 	_show_car(save.selected_car, CarCatalog.paint_for(save.selected_car, save.paint_index(save.selected_car)),
 			save.rim_index(save.selected_car))
 
@@ -543,13 +547,17 @@ func _show_car(id: String, paint: Color, rim: int, finish := -1, livery := -1) -
 	if _args.has("model"):   # harness: any model on the turntable (traffic, wrecks)
 		id = _args["model"]
 	if _loaded_car != id:
+		StartupLog.mark("car setup %s" % id)
 		player_view.setup(id, paint)
 		_loaded_car = id
+		StartupLog.mark("cockpit build")
 		cockpit.build(player_view.is_bike, player_view.paint_material(), id)
+		StartupLog.mark("cockpit built")
 	player_view.set_paint(paint)
 	player_view.set_rim(rim)
 	player_view.set_paint_finish(finish if finish >= 0 else save.finish_index(id))
 	player_view.set_livery(livery if livery >= 0 else save.livery_index(id))
+	StartupLog.mark("car plate")
 	player_view.set_plate(save.plate)
 	# Bikes are shown closer (_menu_camera): a smaller turntable.
 	var ts := 0.72 if player_view.is_bike else 1.0
@@ -1008,6 +1016,7 @@ func _warm_up() -> void:
 	cockpit.visible = _cockpit_on
 	crash_fx.stop()
 	_stage("warm-up done")
+	StartupLog.active = false
 	if is_instance_valid(_splash):
 		_splash.progress(1.0)
 
