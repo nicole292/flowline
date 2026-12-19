@@ -30,7 +30,7 @@ func test_baked_merged_meshes_are_up_to_date() -> void:
 
 
 func test_merging_keeps_size_lamps_and_shadow() -> void:
-	for id in ["tr_nyx", "t_bus", "t_police", "tr_vortex_wreck"]:
+	for id in ["tr_aether", "t_bus", "t_police", "tr_vortex_wreck"]:
 		var a := _make(id, false)
 		var b := _make(id, true)
 		t.near(b.length, a.length, 0.0001, "%s: same length" % id)

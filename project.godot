@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="FLOWLINE"
-config/version="69"
+config/version="70"
 config/quit_on_go_back=false
 run/flush_stdout_on_print=true
 config/description="Endless highway traffic racer"

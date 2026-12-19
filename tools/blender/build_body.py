@@ -289,7 +289,7 @@ for _w, (_b, _end, _side, _seed) in {"t_sedan_wreck": ("t_sedan", "front", 1.0, 
     TRAFFIC[_w] = dict(TRAFFIC[_b], crush=(_end, _side, _seed))
 # Traffic that looks like the garage: every garage car again as a light build
 # (about a third of the triangles), plus three crashed ones for crash sites.
-for _id in ("solstice", "vortex", "zenith", "tempesta", "kairos", "nyx", "aether"):
+for _id in ("solstice", "vortex", "tempesta", "kairos", "aether"):
     TRAFFIC["tr_" + _id] = dict(CARS[_id], light=True)
 for _w, (_b, _end, _side, _seed) in {"tr_solstice_wreck": ("tr_solstice", "front", 1.0, 21),
                                     "tr_vortex_wreck": ("tr_vortex", "front", -1.0, 23)}.items():

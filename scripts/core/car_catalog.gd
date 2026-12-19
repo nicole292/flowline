@@ -20,11 +20,6 @@ const PLAYER_CARS := [
 	 "blurb": "Big engine, long legs. Pulls hard all the way up, but it is heavy in the turns.",
 	 "stats": {"top_speed": 86.0, "accel": 12.0, "brake_decel": 16.0,
 			   "lat_max": 8.8, "steer_response": 11.5, "lat_grip": 33.0, "power_speed": 38.0}},
-	{"id": "zenith", "name": "Zenith EV", "class": "Electric hyper-GT", "price": 120000, "ev": true,
-	 "paint": Color(0.50, 0.10, 0.80), "length": 4.92, "width": 2.06,
-	 "blurb": "Electric: every bit of torque at once. The quickest launch in the game, no gears, no noise.",
-	 "stats": {"top_speed": 88.0, "accel": 17.0, "brake_decel": 18.0,
-			   "lat_max": 9.4, "steer_response": 13.0, "lat_grip": 37.0, "power_speed": 40.0}},
 	{"id": "tempesta", "name": "Tempesta V12", "class": "Italian supercar", "price": 220000,
 	 "paint": Color(0.45, 0.80, 0.08), "length": 4.78, "width": 2.06,
 	 "blurb": "A screaming V12 behind your head. Low, sharp and wild: huge speed with quick, eager steering.",
@@ -35,22 +30,12 @@ const PLAYER_CARS := [
 	 "blurb": "A race car with plates. Brakes and grip nothing else comes close to: corners like it is on rails.",
 	 "stats": {"top_speed": 92.0, "accel": 14.0, "brake_decel": 24.0,
 			   "lat_max": 11.0, "steer_response": 16.0, "lat_grip": 46.0, "power_speed": 36.0}},
-	{"id": "nyx", "name": "Nyx", "class": "Stealth hyper-EV", "price": 500000, "ev": true,
-	 "paint": Color(0.035, 0.035, 0.04), "length": 4.70, "width": 2.08,
-	 "blurb": "A silent black wedge. Electric shove that never lets up, quick and planted.",
-	 "stats": {"top_speed": 97.0, "accel": 18.0, "brake_decel": 20.0,
-			   "lat_max": 10.0, "steer_response": 14.5, "lat_grip": 41.0, "power_speed": 46.0}},
 	{"id": "aether", "name": "Aether X", "class": "Longtail hypercar", "price": 800000,
 	 "paint": Color(0.88, 0.89, 0.90), "length": 5.05, "width": 2.08,
 	 "blurb": "The end of the ladder. Long tail, huge power and the highest top speed in the game, close to 390 km/h.",
 	 "stats": {"top_speed": 108.0, "accel": 16.0, "brake_decel": 21.0,
 			   "lat_max": 9.8, "steer_response": 13.8, "lat_grip": 42.0, "power_speed": 44.0}},
 	# ---- motorcycles: after all the cars in the garage
-	{"id": "nomad", "name": "Nomad 900", "class": "Roadster bike", "price": 18000, "kind": "bike",
-	 "paint": Color(0.20, 0.22, 0.20), "length": 2.0, "width": 0.8,
-	 "blurb": "Upright and light. Slips through gaps no car can.",
-	 "stats": {"top_speed": 61.0, "accel": 9.4, "brake_decel": 13.5,
-			   "lat_max": 9.7, "steer_response": 14.0, "lat_grip": 34.0}},
 	{"id": "raptor", "name": "Raptor RR", "class": "Sport bike", "price": 110000, "kind": "bike",
 	 "paint": Color(0.10, 0.45, 0.85), "length": 2.05, "width": 0.8,
 	 "blurb": "Full fairing, tucked in, and a lot of revs. Lane splitting at speed.",
@@ -61,7 +46,7 @@ const PLAYER_CARS := [
 ## Cars taken out of the garage, with what they cost: owners get the price
 ## and their upgrade spending back as cash (SaveData.from_dict).
 const RETIRED := {"kestrel": 12000, "meridian": 26000, "brute": 45000, "ronin": 60000, "halcyon": 80000,
-		"havoc": 35000}
+		"havoc": 35000, "zenith": 120000, "nyx": 500000, "nomad": 18000}
 
 ## Garage paint palette: [name, colour].
 const PAINTS := [
@@ -104,10 +89,8 @@ const TRAFFIC := [
 	{"id": "tr_vanta", "length": 4.48, "width": 1.92, "weight": 1.4, "speed_mul": 1.0},
 	{"id": "tr_solstice", "length": 4.56, "width": 2.02, "weight": 1.3, "speed_mul": 1.0},
 	{"id": "tr_vortex", "length": 4.72, "width": 2.08, "weight": 1.0, "speed_mul": 1.03},
-	{"id": "tr_zenith", "length": 4.92, "width": 2.06, "weight": 0.8, "speed_mul": 1.04},
 	{"id": "tr_tempesta", "length": 4.78, "width": 2.06, "weight": 0.8, "speed_mul": 1.05},
 	{"id": "tr_kairos", "length": 4.80, "width": 2.06, "weight": 0.8, "speed_mul": 1.05},
-	{"id": "tr_nyx", "length": 4.70, "width": 2.08, "weight": 0.6, "speed_mul": 1.05},
 	{"id": "tr_aether", "length": 5.05, "width": 2.08, "weight": 0.5, "speed_mul": 1.06},
 	{"id": "t_van", "length": 5.25, "width": 2.00, "weight": 1.2, "speed_mul": 0.93},
 	{"id": "t_pickup", "length": 5.35, "width": 1.96, "weight": 1.1, "speed_mul": 0.97},

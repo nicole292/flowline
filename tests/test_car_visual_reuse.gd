@@ -23,11 +23,11 @@ func test_player_view_reuse_keeps_one_set() -> void:
 	var cv := CarVisual.new()
 	cv.persistent_lights = true
 	(Engine.get_main_loop() as SceneTree).root.add_child(cv)
-	cv.setup("nomad", Color.WHITE)
+	cv.setup("raptor", Color.WHITE)
 	cv.set_headlights(true)
 	var bike_quads := _quads(cv)
 	var bike_lights := _lights(cv)
-	for id in ["vortex", "kairos", "nomad", "vanta", "raptor", "nomad"]:
+	for id in ["vortex", "kairos", "raptor", "vanta", "solstice", "raptor"]:
 		cv.setup(id, Color.WHITE)
 	t.check(_quads(cv) == bike_quads, "bike after browsing: one set of road quads (%d, fresh %d)" % [_quads(cv), bike_quads])
 	t.check(_lights(cv) == bike_lights, "bike after browsing: its own headlights (%d, fresh %d)" % [_lights(cv), bike_lights])
@@ -42,7 +42,7 @@ func test_recycled_traffic_does_not_gather_quads() -> void:
 	(Engine.get_main_loop() as SceneTree).root.add_child(cv)
 	cv.setup("tr_vortex", Color.WHITE, true)
 	var fresh := _quads(cv)
-	for id in ["t_bus", "tr_nyx", "t_police", "tr_vortex", "tr_kairos", "tr_vortex"]:
+	for id in ["t_bus", "tr_aether", "t_police", "tr_vortex", "tr_kairos", "tr_vortex"]:
 		cv.setup(id, Color.WHITE, true)
 	t.check(_quads(cv) == fresh, "traffic reused 6 times: same road quads (%d, fresh %d)" % [_quads(cv), fresh])
 	cv.free()
