@@ -1144,6 +1144,26 @@ static func _bike_shadow_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+## Vanta's own sun shadow was full of gaps and thin streaks (curved-in sides,
+## the rear wing on two posts). Its body casts none; an invisible solid block
+## the size of the body casts a filled one instead. The wheels still cast theirs.
+func _add_solid_sun_shadow() -> void:
+	for mi in _model.find_children("*", "MeshInstance3D", true, false):
+		if not String(mi.name).begins_with("Wheel") and not String(mi.get_parent().name).begins_with("Wheel"):
+			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var block := MeshInstance3D.new()
+	block.name = "SolidShadow"
+	var box := BoxMesh.new()
+	# narrower and lower than the body, so it never shades the paint itself
+	var h := height * 0.36
+	box.size = Vector3(width * 0.82, h, length * 0.9)
+	block.mesh = box
+	block.position.y = 0.18 + h * 0.5
+	block.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	add_child(block)
+	_extras.append(block)
+
+
 func _add_shadow() -> void:
 	var q := MeshInstance3D.new()
 	var mesh := QuadMesh.new()
@@ -1162,6 +1182,7 @@ func _add_shadow() -> void:
 			mw.albedo_texture = _box_shadow_texture()
 			_shared["ShadowWide"] = mw
 		q.material_override = _shared["ShadowWide"]
+		_add_solid_sun_shadow()
 	if is_bike:
 		# A bike's own shape, not a round blob: a slim strip along the bike,
 		# darkest where the two tyres meet the road, soft tapered ends.

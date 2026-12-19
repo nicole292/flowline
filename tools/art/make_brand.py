@@ -73,31 +73,44 @@ def text_center(d, xy, s, f, fill, shadow=True):
     d.text(xy, s, font=f, fill=fill, anchor="mm")
 
 
+def vignette(im, strength=0.55):
+    """Darken the corners a little, like a camera lens."""
+    w, h = im.size
+    small = Image.new("L", (64, 64))
+    for y in range(64):
+        for x in range(64):
+            dx, dy = (x - 31.5) / 31.5, (y - 31.5) / 31.5
+            small.putpixel((x, y), int(255 * strength * min(1.0, max(0.0, (dx * dx + dy * dy) ** 0.5 - 0.55) / 0.75)))
+    mask = small.resize((w, h), Image.BICUBIC)
+    return Image.composite(Image.new(im.mode, (w, h), (4, 6, 12) + ((255,) if im.mode == "RGBA" else ())), im, mask)
+
+
+def icon_picture(src, box, line):
+    im = src.crop(box).resize((1024, 1024), Image.LANCZOS)
+    im = shade(im, top=0.0, bottom=0.55, start=0.72)
+    im = vignette(im).convert("RGBA")
+    return Image.alpha_composite(im, flow_line(im.size, curve(*line), 16, 12)).convert("RGB")
+
+
 def make_icon():
-    src = Image.open(os.path.join(SRC, "brand_icon.png")).convert("RGB")
-    # the render is framed for the square already: car low in the middle, sky above for the word
-    crop = src.resize((1024, 1024), Image.LANCZOS)
-    im = shade(crop, top=0.35, bottom=0.85, start=0.66)
-    im = im.convert("RGBA")
-    # the flow line sweeping under the car, out of the bottom left
-    im = Image.alpha_composite(im, flow_line(im.size, curve((-40, 930), (420, 800), 1080, ) if False else
-                                              curve((-40, 940), (430, 790), (1080, 820)), 14, 10))
-    d = ImageDraw.Draw(im)
-    text_center(d, (512, 150), "FLOWLINE", font(190), (255, 255, 255, 255))
-    icon = im.convert("RGB")
+    # No word on the icon: the red Vortex on a wet night highway (blurred city,
+    # street lamps and tail lights ahead), and the flow line sweeping under it.
+    src = Image.open(os.path.join(SRC, "icon_night_1.png")).convert("RGB")
+    # a little closer than the render, so the car still reads on the home screen
+    icon = icon_picture(src, (80, 130, 960, 1010), ((-40, 900), (520, 700), (1080, 610)))
     icon.save(os.path.join(BRAND, "icon_1024.png"))
     icon.resize((192, 192), Image.LANCZOS).save(os.path.join(BRAND, "icon.png"))
     icon.resize((512, 512), Image.LANCZOS).save(os.path.join(OUT, "icon-512.png"))
     # Android adaptive icon: the launcher masks it (circle, squircle...) and
-    # only about the middle 66% is always seen, so the whole icon (word
-    # included) is shrunk into that safe zone on a matching dark backdrop,
-    # its edges feathered so no square shows; the front layer stays empty.
-    bg = Image.new("RGB", (1024, 1024), (6, 9, 20))
-    small = icon.resize((600, 600), Image.LANCZOS)
-    m = Image.new("L", (600, 600), 0)
-    ImageDraw.Draw(m).rectangle([26, 26, 573, 573], fill=255)
-    bg.paste(small, (212, 212), m.filter(ImageFilter.GaussianBlur(22)))
-    bg.resize((432, 432), Image.LANCZOS).save(os.path.join(BRAND, "adaptive_background.png"))
+    # only about the middle 66% is always seen. With no word on the icon the
+    # whole render fills the layer: the car sits in that middle part, the
+    # city and road run out to the edges. The front layer stays empty.
+    full = icon_picture(src, (0, 0, 1024, 1024), ((-40, 860), (520, 690), (1080, 610)))
+    # 12% smaller so the round mask clears the lamps and wheels; a blurred copy
+    # fills the outer edge, which the launcher only shows when it animates
+    layer = full.filter(ImageFilter.GaussianBlur(30))
+    layer.paste(full.resize((900, 900), Image.LANCZOS), (62, 62))
+    layer.resize((432, 432), Image.LANCZOS).save(os.path.join(BRAND, "adaptive_background.png"))
     Image.new("RGBA", (432, 432), (0, 0, 0, 0)).save(os.path.join(BRAND, "adaptive_foreground.png"))
     return icon
 

@@ -357,9 +357,9 @@ func _layout() -> void:
 	_damage_bar.position = s.position + Vector2(2, 100)
 	_dist.size = Vector2(300, 40)
 	_dist.position = Vector2(s.end.x - 300 - 160 - 76, s.position.y + 8)
-	_pause_btn.position = Vector2(s.end.x - 64, s.position.y)
-	_cam_btn.position = Vector2(s.end.x - 64 - 76, s.position.y)
-	_eye_btn.position = Vector2(s.end.x - 64 - 76 * 2, s.position.y)
+	_eye_btn.position = Vector2(s.end.x - 64, s.position.y)   # the very corner: easy to find again
+	_pause_btn.position = Vector2(s.end.x - 64 - 76, s.position.y)
+	_cam_btn.position = Vector2(s.end.x - 64 - 76 * 2, s.position.y)
 	_flow_bar.size = Vector2(minf(420, s.size.x * 0.34), 46)
 	_flow_bar.position = Vector2(vp.x * 0.5 - _flow_bar.size.x * 0.5, s.position.y + 4)
 	var gr := _gauge_rect()
@@ -406,12 +406,21 @@ func _draw_eye_icon() -> void:
 
 
 ## Clean view on/off: everything on screen fades out, but stays where it is
-## and keeps working (touch areas don't depend on what is drawn).
+## and keeps working (touch areas don't depend on what is drawn). The eye
+## itself stays faintly visible in its corner, to turn it all back on.
+const EYE_FAINT := 0.45
+
 func set_clean_view(on: bool) -> void:
 	clean_view = on
-	var a := 0.0 if on else 1.0
 	for n in _gameplay_nodes:
-		create_tween().tween_property(n, "modulate:a", a, 0.25)
+		create_tween().tween_property(n, "modulate:a", clean_alpha(n), 0.25)
+
+
+## How visible a HUD part is in the current view (1 = fully).
+func clean_alpha(n: Control) -> float:
+	if not clean_view:
+		return 1.0
+	return EYE_FAINT if n == _eye_btn else 0.0
 
 
 # ---------------------------------------------------------------- touch
@@ -751,8 +760,8 @@ func _draw_wheel() -> void:
 		ci.draw_colored_polygon(pts, fill)
 		ci.draw_line(pts[0], pts[1], line, w, true)
 		ci.draw_line(pts[2], pts[3], line, w, true)
-	# Top-centre marker, like the stripe on a real wheel.
-	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 6, Color(1, 1, 1, 0.85), ro - ri - w * 2.0, true)
+	# Top-centre marker: a solid red stripe, like the one on the cockpit wheel.
+	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 6, Color(0.92, 0.12, 0.08, 1.0), ro - ri - w * 2.0, true)
 	# Hub = horn.
 	var hub := r * 0.3
 	ci.draw_circle(Vector2.ZERO, hub, Color(0.16, 0.17, 0.19, 0.96) if horn_held else fill)

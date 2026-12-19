@@ -516,6 +516,10 @@ static func _grain_mats() -> Dictionary:
 		m.uv1_world_triplanar = false
 		m.uv1_scale = Vector3.ONE * spec[4]
 		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		# two-sided, as in the Blender model: some parts (the wheel rim) are
+		# wound inward, and one-sided they let you see into them (the red top
+		# marker showed as a whole ring through the rim)
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_grain[spec[0]] = m
 	return _grain
 

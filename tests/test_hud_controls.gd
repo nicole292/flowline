@@ -189,8 +189,10 @@ func test_clean_view_hides_hud_but_keeps_controls() -> void:
 	var h := _hud(false, "wheel")
 	h.set_clean_view(true)
 	t.check(h.clean_view, "clean view turns on")
-	for n in h._gameplay_nodes:
-		n.modulate.a = 0.0   # skip the fade
+	t.check(h.clean_alpha(h._eye_btn) > 0.15 and h.clean_alpha(h._eye_btn) < 0.5, "eye stays faintly visible")
+	t.check(h.clean_alpha(h._score) == 0.0, "the score is hidden")
+	var vp := h.get_viewport_rect().size
+	t.check(h._eye_btn.position.x > h._pause_btn.position.x and h._eye_btn.position.x + 64 > vp.x - 120, "eye sits in the top corner")
 	t.check(h._eye_btn.visible and h._eye_btn.mouse_filter != Control.MOUSE_FILTER_IGNORE, "eye button still tappable")
 	var gas: Rect2 = h._pedal_rects()["gas"]
 	_touch(h, 1, gas.get_center(), true)

@@ -369,8 +369,89 @@ SHOTS = [   # icon candidates: (camera, look-at, lens)
 ICON_SHOT = 4
 
 
+def night_scenery(scene):
+    """The icon's world: a night highway behind the car. Street lamps, the
+    tail lights of the traffic ahead and the city far off, all far enough to
+    blur into soft lights behind the sharp car (camera depth of field)."""
+    def glow(name, color, strength):
+        m = bpy.data.materials.new(name)
+        emissive(m, color, strength)
+        return m
+    lamp = glow("LampGlow", (1.0, 0.62, 0.3), 60.0)
+    tail = glow("TailGlow", (1.0, 0.03, 0.01), 40.0)
+    head = glow("HeadGlow", (0.9, 0.93, 1.0), 40.0)
+    def ball(loc, r, m):
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=r, location=loc, segments=12, ring_count=8)
+        o = bpy.context.active_object
+        o.data.materials.append(m)
+        return o
+    for k in range(1, 14):   # street lamps both sides, every 22 m
+        y = -6.0 - k * 22.0
+        for x in (-9.0, 9.0):
+            ball((x, y, 7.0), 0.35, lamp)
+    import random
+    rnd = random.Random(7)
+    for k in range(9):   # cars ahead: pairs of tail lights, some oncoming headlights
+        y = -18.0 - k * 14.0 - rnd.random() * 8.0
+        lane = rnd.choice((-4.0, 0.0, 4.0))
+        for dx in (-0.7, 0.7):
+            ball((lane + dx, y, 0.8), 0.09, tail)
+    for k in range(5):
+        y = -30.0 - k * 26.0
+        for dx in (-0.7, 0.7):
+            ball((-12.0 + dx, y, 0.75), 0.1, head)
+    wins = [glow("Win%d" % i, c, e) for i, (c, e) in enumerate((
+        ((1.0, 0.78, 0.5), 5.0), ((1.0, 0.85, 0.65), 3.0), ((0.75, 0.85, 1.0), 4.0), ((1.0, 0.7, 0.4), 2.0)))]
+    for t in range(9):   # city towers behind the road: a grid of windows, some lit
+        tx = -20.0 + t * 19.0 + rnd.uniform(-5, 5)
+        ty = rnd.uniform(-175.0, -135.0)
+        top = rnd.uniform(16, 44)
+        for col in range(4):
+            for row in range(int(top / 3.2)):
+                if rnd.random() > 0.38:
+                    continue
+                bpy.ops.mesh.primitive_plane_add(size=1.0, location=(tx + col * 2.6, ty, 3 + row * 3.2), rotation=(math.pi / 2, 0, 0))
+                o = bpy.context.active_object
+                o.scale = (1.4, 1.0, 1)
+                o.data.materials.append(rnd.choice(wins))
+
+
+def shoot_dof(scene, path, res, loc, target, lens, fstop):
+    scene.render.resolution_x, scene.render.resolution_y = res
+    cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+    cam.data.lens = lens
+    cam.data.dof.use_dof = True
+    cam.data.dof.focus_distance = (Vector(target) - Vector(loc)).length
+    cam.data.dof.aperture_fstop = fstop
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    cam.location = loc
+    d = Vector(target) - Vector(loc)
+    cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    bpy.data.objects.remove(cam)
+
+
+ICON_NIGHT = [   # (camera, look-at, lens): a long lens from further back, like a car photo
+    ((-4.6, 7.6, 0.85), (0.3, -0.5, 0.55), 50),   # front three-quarter
+    ((-3.2, 8.6, 0.6), (0.4, -0.3, 0.55), 62),     # lower, more head-on: the halo lamps
+    ((-6.0, 6.4, 0.75), (0.5, -0.6, 0.5), 50),    # more side, the long body
+]
+
+
 def main():
     scene = setup()
+    # The app icon: FL_ICON_DIR=docs/store/src FL_ICON_RES=1024 FL_ICON_ONLY=1 (-> icon_night_1.png)
+    if os.environ.get("FL_ICON_DIR"):   # icon candidates on a night highway
+        night_scenery(scene)
+        res = int(os.environ.get("FL_ICON_RES", "640"))
+        only = os.environ.get("FL_ICON_ONLY")
+        for i, (loc, tgt, lens) in enumerate(ICON_NIGHT):
+            if only is not None and str(i) != only:
+                continue
+            shoot_dof(scene, os.path.join(os.environ["FL_ICON_DIR"], "icon_night_%d.png" % i), (res, res), loc, tgt, lens, 0.6)
+        return
     if PREVIEW:
         rear = len(ARGS) > 4 and ARGS[4] == "rear"   # a look at the wing
         todo = [(9, ((-3.4, -5.4, 1.6), (0.0, -0.8, 0.7), 34))] if rear else list(enumerate(SHOTS))[3:]
