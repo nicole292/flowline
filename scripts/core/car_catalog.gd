@@ -15,11 +15,6 @@ const PLAYER_CARS := [
 	 "blurb": "Light and nervous. The sharpest steering for the money: darts between cars.",
 	 "stats": {"top_speed": 74.0, "accel": 10.5, "brake_decel": 17.0,
 			   "lat_max": 10.2, "steer_response": 15.0, "lat_grip": 40.0, "power_speed": 28.0}},
-	{"id": "havoc", "name": "Havoc V8", "class": "Muscle car", "price": 35000,
-	 "paint": Color(0.70, 0.04, 0.04), "length": 4.86, "width": 1.98,
-	 "blurb": "Big V8, long bonnet, no manners. Brutal off the line and fast in a straight line, but it leans and slides in the turns.",
-	 "stats": {"top_speed": 82.0, "accel": 13.5, "brake_decel": 15.0,
-			   "lat_max": 8.4, "steer_response": 10.8, "lat_grip": 31.0, "power_speed": 40.0}},
 	{"id": "vortex", "name": "Vortex", "class": "Hypercar", "price": 50000,
 	 "paint": Color(0.95, 0.38, 0.05), "length": 4.72, "width": 2.08,
 	 "blurb": "Big engine, long legs. Pulls hard all the way up, but it is heavy in the turns.",
@@ -65,7 +60,8 @@ const PLAYER_CARS := [
 
 ## Cars taken out of the garage, with what they cost: owners get the price
 ## and their upgrade spending back as cash (SaveData.from_dict).
-const RETIRED := {"kestrel": 12000, "meridian": 26000, "brute": 45000, "ronin": 60000, "halcyon": 80000}
+const RETIRED := {"kestrel": 12000, "meridian": 26000, "brute": 45000, "ronin": 60000, "halcyon": 80000,
+		"havoc": 35000}
 
 ## Garage paint palette: [name, colour].
 const PAINTS := [
@@ -107,7 +103,6 @@ const TRAFFIC := [
 	# The garage cars, as lighter traffic builds (tr_*: about 21k triangles each).
 	{"id": "tr_vanta", "length": 4.48, "width": 1.92, "weight": 1.4, "speed_mul": 1.0},
 	{"id": "tr_solstice", "length": 4.56, "width": 2.02, "weight": 1.3, "speed_mul": 1.0},
-	{"id": "tr_havoc", "length": 4.86, "width": 1.98, "weight": 1.2, "speed_mul": 1.02},
 	{"id": "tr_vortex", "length": 4.72, "width": 2.08, "weight": 1.0, "speed_mul": 1.03},
 	{"id": "tr_zenith", "length": 4.92, "width": 2.06, "weight": 0.8, "speed_mul": 1.04},
 	{"id": "tr_tempesta", "length": 4.78, "width": 2.06, "weight": 0.8, "speed_mul": 1.05},

@@ -58,7 +58,7 @@ const CRASH_TIME := 3.0     ## real seconds from impact to the results (tap skip
 const CHECKPOINT_M := 2000.0
 ## Camera views, in the order the in-game camera button cycles them.
 ## Crushed versions of traffic cars, for crash sites (tools/blender/build_cars.py WRECKS).
-const WRECK_MODELS := {"tr_solstice": "tr_solstice_wreck", "tr_havoc": "tr_havoc_wreck", "tr_vortex": "tr_vortex_wreck"}
+const WRECK_MODELS := {"tr_solstice": "tr_solstice_wreck", "tr_vortex": "tr_vortex_wreck"}
 const CAMERA_VIEWS := ["near", "top", "cockpit"]
 const CAMERA_NAMES := {"near": "CHASE", "top": "TOP", "cockpit": "COCKPIT"}
 
@@ -105,6 +105,10 @@ var _showroom: MeshInstance3D
 var _fx_time := 0.0
 var _scraping := false
 var _loaded_car := ""
+## The car the cockpit rig was last built for. The rig is built only when the
+## cockpit view is first used, not at start-up: fresh iPhone installs of 1.1
+## froze at launch while loading it (build 18 startup log).
+var _cockpit_car := ""
 var _cockpit_on := false
 var _time_left := 0.0
 var _next_cp := CHECKPOINT_M
@@ -550,9 +554,8 @@ func _show_car(id: String, paint: Color, rim: int, finish := -1, livery := -1) -
 		StartupLog.mark("car setup %s" % id)
 		player_view.setup(id, paint)
 		_loaded_car = id
-		StartupLog.mark("cockpit build")
-		cockpit.build(player_view.is_bike, player_view.paint_material(), id)
-		StartupLog.mark("cockpit built")
+		if _cockpit_on:   # already driving from the seat: swap the rig now
+			_ensure_cockpit()
 	player_view.set_paint(paint)
 	player_view.set_rim(rim)
 	player_view.set_paint_finish(finish if finish >= 0 else save.finish_index(id))
@@ -1372,12 +1375,25 @@ func _input_state() -> Array:
 	return [clampf(steer, -1.0, 1.0), brake, 0.0 if brake > 0.0 else gas]
 
 
+## Builds the cockpit rig for the car on show, if it is not built for it yet.
+func _ensure_cockpit() -> void:
+	if _cockpit_car == _loaded_car or _loaded_car == "":
+		return
+	StartupLog.mark("cockpit build")
+	cockpit.build(player_view.is_bike, player_view.paint_material(), _loaded_car)
+	cockpit.set_night(world.is_night)
+	_cockpit_car = _loaded_car
+	StartupLog.mark("cockpit built")
+
+
 ## Sets the camera up for the chosen view (--cam=VIEW overrides it for the harness).
 func _apply_camera() -> void:
 	var cam: String = _args.get("cam", save.settings.get("camera", "near"))
 	if not CAMERA_VIEWS.has(cam):
 		cam = "near"
 	_cockpit_on = cam == "cockpit" and state != State.MENU
+	if _cockpit_on:
+		_ensure_cockpit()
 	cockpit.visible = _cockpit_on
 	player_view.set_body_visible(not _cockpit_on)
 	camera.hood = cam == "cockpit"

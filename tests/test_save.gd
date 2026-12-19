@@ -90,6 +90,16 @@ func test_retired_cars_are_refunded() -> void:
 	t.check(again.refunded == 0, "refund paid only once")
 
 
+func test_havoc_owners_get_their_money_back() -> void:
+	var s := _fresh()
+	s.from_dict({"cash": 0, "selected_car": "havoc", "owned_cars": ["vanta", "havoc", "vortex"],
+			"upgrades": {"havoc": {"accel": 1}}})
+	var up := Progression.upgrade_cost({"price": 35000}, 1)
+	t.check(s.refunded == 35000 + up, "Havoc price and upgrade paid back (%d)" % s.refunded)
+	t.check(not s.owned_cars.has("havoc") and s.owned_cars.has("vortex"), "Havoc gone, other cars kept")
+	t.check(s.selected_car == SaveData.STARTER, "Havoc drivers start in the starter car")
+
+
 func test_best_score_logic() -> void:
 	var s := _fresh()
 	t.check(s.record_run("endless", 100, 10.0, 0, 1)["best"], "first run is best")

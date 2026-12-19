@@ -11,8 +11,9 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -44,6 +45,66 @@ def emissive(m, color, strength):
     b.inputs["Emission Strength"].default_value = strength
 
 
+def clean_intake():
+    """The Vortex's lower intake: inside its chrome frame sat a ragged dark trim
+    piece with red paint showing in the gaps. In the picture the piece goes and
+    intake_mask() makes the whole mouth one even gloss black (render only: the
+    game model is unchanged)."""
+    det = bpy.data.objects.get("Details")
+    if CAR_ID != "vortex" or det is None:
+        return
+    bpy.context.view_layer.update()
+    mats = [m.name.split(".")[0] if m else "" for m in det.data.materials]
+    bm = bmesh.new()
+    bm.from_mesh(det.data)
+    drop = []
+    for f in bm.faces:
+        v = det.matrix_world @ f.calc_center_median()
+        if mats[f.material_index] == "Trim" and v.y > 2.05 and v.z < 0.4:
+            drop.append(f)
+    bmesh.ops.delete(bm, geom=drop, context="FACES_ONLY")
+    bm.to_mesh(det.data)
+    bm.free()
+
+
+def intake_mask(m):
+    """Paint turns gloss black inside the intake (car space before centring:
+    nose past y 2.05, below z 0.34, |x| under 0.72)."""
+    nt = m.node_tree
+    paint = principled(m)
+    out = nt.nodes["Material Output"]
+    black = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    black.inputs["Base Color"].default_value = (0.012, 0.012, 0.014, 1)
+    black.inputs["Roughness"].default_value = 0.08
+    coord = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(coord.outputs["Object"], sep.inputs["Vector"])
+    lo = Vector((0.0, 2.05, 0.34))
+
+    def cmp(sock, op, val):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = op
+        nt.links.new(sock, n.inputs[0])
+        n.inputs[1].default_value = val
+        return n.outputs[0]
+
+    ax = nt.nodes.new("ShaderNodeMath")
+    ax.operation = "ABSOLUTE"
+    nt.links.new(sep.outputs["X"], ax.inputs[0])
+    f = cmp(sep.outputs["Y"], "GREATER_THAN", lo.y)
+    for extra in (cmp(sep.outputs["Z"], "LESS_THAN", lo.z), cmp(ax.outputs[0], "LESS_THAN", 0.72)):
+        mul = nt.nodes.new("ShaderNodeMath")
+        mul.operation = "MULTIPLY"
+        nt.links.new(f, mul.inputs[0])
+        nt.links.new(extra, mul.inputs[1])
+        f = mul.outputs[0]
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(f, mix.inputs[0])
+    nt.links.new(paint.outputs[0], mix.inputs[1])
+    nt.links.new(black.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs["Surface"])
+
+
 def place_car():
     """Centre the car on the origin, wheels on the ground, nose to +Y."""
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
@@ -71,6 +132,69 @@ def place_car():
         pivot.rotation_euler = (0, 0, math.pi)
         pivot.location = (mid.x, mid.y, -lo.z)
     print("CAR", CAR_ID, "size", tuple(round(c, 2) for c in hi - lo), "flip", flip)
+
+
+REAR_LAMP_REACH = 1.2   # metres: far enough for the wheel, too short for the road
+
+
+def rear_wheel_light(scene):
+    """The bright headlights sit just ahead of the front wheel and shine silver
+    in its insides; the rear wheel had nothing there and looked dark red inside.
+    An unseen copy of the headlights the same distance ahead of the rear wheel,
+    shining only on that wheel, so both wheels look the same."""
+    fw = bpy.data.objects.get("Wheel_FL")
+    rw = bpy.data.objects.get("Wheel_RL")
+    det = bpy.data.objects.get("Details")
+    if fw is None or rw is None or det is None:
+        return
+    bpy.context.view_layer.update()
+    mats = [m.name.split(".")[0] if m else "" for m in det.data.materials]
+    if "Headlight" not in mats:
+        return
+    bm = bmesh.new()
+    bm.from_mesh(det.data)
+    bm.transform(det.matrix_world)
+    keep = mats.index("Headlight")
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index != keep or
+                               f.calc_center_median().x > 0], context="FACES")   # the near side's lamps
+    bm.transform(Matrix.Translation(rw.matrix_world.translation - fw.matrix_world.translation))
+    # cut off what now lands behind the car: the wet road would show it as a pale blob
+    tail = rw.matrix_world.translation.y - 0.75
+    geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
+    bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, tail, 0), plane_no=(0, -1, 0), clear_outer=True)
+    me = bpy.data.meshes.new("RearWheelLamp")
+    bm.to_mesh(me)
+    bm.free()
+    for m in det.data.materials:
+        if m and m.name.split(".")[0] == "Headlight":   # glows only up close (the wheel), not in the road
+            m = m.copy()
+            nt = m.node_tree
+            b = principled(m)
+            path = nt.nodes.new("ShaderNodeLightPath")
+            near = nt.nodes.new("ShaderNodeMath")
+            near.operation = "LESS_THAN"
+            near.inputs[1].default_value = REAR_LAMP_REACH
+            nt.links.new(path.outputs["Ray Length"], near.inputs[0])
+            k = nt.nodes.new("ShaderNodeMath")
+            k.operation = "MULTIPLY"
+            k.inputs[1].default_value = b.inputs["Emission Strength"].default_value
+            nt.links.new(near.outputs[0], k.inputs[0])
+            nt.links.new(k.outputs[0], b.inputs["Emission Strength"])
+        me.materials.append(m)
+    o = bpy.data.objects.new("RearWheelLamp", me)
+    scene.collection.objects.link(o)
+    o.visible_camera = False
+    o.visible_shadow = False
+    o.visible_transmission = False
+    only = bpy.data.collections.new("RearWheel")   # its metal only, never the tyre
+    bpy.ops.object.select_all(action="DESELECT")
+    rw.select_set(True)
+    bpy.context.view_layer.objects.active = rw
+    bpy.ops.mesh.separate(type="MATERIAL")
+    for w in [w for w in scene.objects if w.type == "MESH" and w.name.startswith("Wheel_RL")]:
+        if w.data.polygons and w.data.materials[w.data.polygons[0].material_index].name.split(".")[0] != "Tire":
+            only.objects.link(w)
+    o.light_linking.receiver_collection = only
 
 
 def setup():
@@ -103,6 +227,7 @@ def setup():
     scene.world = world
 
     bpy.ops.import_scene.gltf(filepath=CAR)
+    clean_intake()
     place_car()
     # The game sets these at run time; here each part gets its real look.
     look = {   # name: (colour, metallic, roughness)
@@ -112,7 +237,7 @@ def setup():
         "GlassTint": ((0.01, 0.012, 0.015), 0.0, 0.03),
         "Trim": ((0.03, 0.03, 0.032), 0.0, 0.5),
         "Interior": ((0.02, 0.02, 0.02), 0.0, 0.8),
-        "Chrome": ((0.9, 0.9, 0.9), 1.0, 0.08),
+        "Chrome": ((0.78, 0.78, 0.8), 1.0, 0.24),   # as in the game: brake discs, exhaust tips
         "Reflector": ((0.9, 0.9, 0.9), 1.0, 0.1),
         "Rim": ((0.5, 0.52, 0.55), 1.0, 0.22),
         "Tire": ((0.02, 0.02, 0.022), 0.0, 0.85),
@@ -139,6 +264,11 @@ def setup():
             emissive(m, (0.85, 0.92, 1.0), 40.0)
         elif n in ("Taillight", "TailLens"):
             emissive(m, (1.0, 0.02, 0.01), 6.0)
+
+    if CAR_ID == "vortex":   # the intake mouth: gloss black up to a straight edge
+        for m in bpy.data.objects["Body"].data.materials:
+            if m and m.name.split(".")[0] == "Paint":
+                intake_mask(m)
 
     # Wet asphalt: dark and glossy, so the car and its lamps reflect.
     bpy.ops.mesh.primitive_plane_add(size=600)
@@ -174,6 +304,7 @@ def setup():
     area("RimL", (-5.0, -3.5, 1.6), (70, 0, -55), 3.0, (1.0, 0.55, 0.2), 1800)   # warm rim, behind left
     area("RimR", (5.0, -3.0, 1.4), (70, 0, 55), 3.0, (0.35, 0.55, 1.0), 1000)    # cool rim, behind right
     area("Front", (-2.5, 6.0, 1.2), (80, 0, -160), 2.0, (1.0, 0.9, 0.8), 300)    # a little on the nose
+    rear_wheel_light(scene)
     # Lane dashes sliding past fast: the camera's motion blur turns them into
     # speed streaks while the car stays sharp.
     dm = bpy.data.materials.new("Dash")

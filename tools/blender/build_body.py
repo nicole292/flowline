@@ -289,10 +289,9 @@ for _w, (_b, _end, _side, _seed) in {"t_sedan_wreck": ("t_sedan", "front", 1.0, 
     TRAFFIC[_w] = dict(TRAFFIC[_b], crush=(_end, _side, _seed))
 # Traffic that looks like the garage: every garage car again as a light build
 # (about a third of the triangles), plus three crashed ones for crash sites.
-for _id in ("solstice", "havoc", "vortex", "zenith", "tempesta", "kairos", "nyx", "aether"):
+for _id in ("solstice", "vortex", "zenith", "tempesta", "kairos", "nyx", "aether"):
     TRAFFIC["tr_" + _id] = dict(CARS[_id], light=True)
 for _w, (_b, _end, _side, _seed) in {"tr_solstice_wreck": ("tr_solstice", "front", 1.0, 21),
-                                    "tr_havoc_wreck": ("tr_havoc", "rear", -1.0, 22),
                                     "tr_vortex_wreck": ("tr_vortex", "front", -1.0, 23)}.items():
     TRAFFIC[_w] = dict(TRAFFIC[_b], crush=(_end, _side, _seed))
 CARS.update(TRAFFIC)
@@ -1011,9 +1010,15 @@ def build(name, c):
     # wheel arches
     r = c["wheel_r"]
     ys = (c["wheelbase"] / 2 + c["axle_y"], -c["wheelbase"] / 2 + c["axle_y"])
-    for y in ys:
-        bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=r + 0.045, depth=W * 1.4,
-                                            location=(0, y, r + 0.02), rotation=(0, math.pi / 2, 0))
+    # One cutter per wheel, reaching in only as far as the arch liner: a single
+    # full-width cylinder also cut a hole across low bonnets (vortex, kairos, nyx,
+    # aether) between the raised wings.
+    for y, sx in [(y, sx) for y in ys for sx in (-1, 1)]:
+        inner = sh.half_w(2 * y / L) - 0.05 - 0.30   # the liner's inner edge
+        depth = W * 0.7 - inner
+        bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=r + 0.045, depth=depth,
+                                            location=(sx * (inner + depth / 2), y, r + 0.02),
+                                            rotation=(0, math.pi / 2, 0))
         cut = bpy.context.active_object
         b = body.modifiers.new("arch", "BOOLEAN")
         b.object = cut
