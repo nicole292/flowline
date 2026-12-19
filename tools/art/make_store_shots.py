@@ -25,7 +25,7 @@ SCENES = [
     ("night", "DRIVE INTO THE NIGHT", "City lights, real headlights and wet roads"),
     ("cockpit", "SIT BEHIND THE WHEEL", "A full-width digital display and a working rear-view mirror"),
     ("tunnel", "TUNNELS, BENDS AND CITIES", "A highway that keeps changing"),
-    ("bike", "CARS AND MOTORBIKES", "Each one drives its own way"),
+    ("bike", "SIX CARS AND A MOTORBIKE", "Each one drives its own way"),
     ("garage", "BUILD YOUR GARAGE", "Upgrades, paint, rims and your own number plate"),
 ]
 
