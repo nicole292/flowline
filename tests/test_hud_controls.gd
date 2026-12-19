@@ -181,3 +181,25 @@ func test_boost_button_fires_and_stays_clear() -> void:
 			t.check(not h.gas_held and not h.brake_held, "%s: and presses no pedal" % tag)
 			h.clear_touches()
 			h.free()
+
+
+## Clean view: the HUD fades away, but the pedals still drive the car and the
+## (invisible) eye button can still be tapped to bring everything back.
+func test_clean_view_hides_hud_but_keeps_controls() -> void:
+	var h := _hud(false, "wheel")
+	h.set_clean_view(true)
+	t.check(h.clean_view, "clean view turns on")
+	for n in h._gameplay_nodes:
+		n.modulate.a = 0.0   # skip the fade
+	t.check(h._eye_btn.visible and h._eye_btn.mouse_filter != Control.MOUSE_FILTER_IGNORE, "eye button still tappable")
+	var gas: Rect2 = h._pedal_rects()["gas"]
+	_touch(h, 1, gas.get_center(), true)
+	t.check(h.gas_held, "gas pedal works in clean view")
+	_touch(h, 1, gas.get_center(), false)
+	h._eye_btn.pressed.emit()
+	t.check(not h.clean_view, "eye button turns the HUD back on")
+	h.set_clean_view(true)
+	h.show_playing()
+	t.check(not h.clean_view, "a new run starts with the HUD shown")
+	h.clear_touches()
+	h.free()

@@ -97,6 +97,11 @@ var _results_panel: Control
 var _results_body: VBoxContainer
 var _pause_btn: Button
 var _cam_btn: Button
+## The eye button: hides the whole race display (score, gauge, steering,
+## pedals, buttons) for a clean view of the road. Every control still works
+## where it always is; a tap on the same spot brings it all back.
+var _eye_btn: Button
+var clean_view := false
 var _safe := Rect2()
 var _gameplay_nodes: Array[Control] = []
 
@@ -227,21 +232,37 @@ func _build() -> void:
 	_cam_btn.pressed.connect(func(): camera_pressed.emit())
 	_cam_btn.focus_mode = Control.FOCUS_NONE
 	_cam_btn.draw.connect(_draw_camera_icon)
+	_eye_btn = _button("")
+	_round_glass(_eye_btn)
+	_eye_btn.custom_minimum_size = Vector2(64, 64)
+	_eye_btn.pressed.connect(func(): set_clean_view(not clean_view))
+	_eye_btn.focus_mode = Control.FOCUS_NONE
+	_eye_btn.draw.connect(_draw_eye_icon)
 	_timer = _label(40)
 	_timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_bonus = _label(24, ACCENT)
 	_bonus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	for n in [_controls, _score_cap, _score, _mult, _dist, _gauge, _flow_bar, _damage_bar, _popup_root,
-			_pause_btn, _cam_btn, _timer, _bonus]:
+			_pause_btn, _cam_btn, _eye_btn, _timer, _bonus]:
 		add_child(n)
 		_gameplay_nodes.append(n)
 
 	# Pause overlay
-	_pause_panel = _make_center_panel("PAUSED", [
-		["RESUME", true, func(): resume_pressed.emit()],
-		["END RUN", false, func(): end_pressed.emit()],
-		["RESTART", false, func(): restart_pressed.emit()],
-		["MENU", false, func(): menu_pressed.emit()]])
+	# Short enough for any phone: RESUME across the top, the other three in
+	# one row under it, the text size below (a column of four ran nearly the
+	# full height of a wide phone).
+	_pause_panel = _make_center_panel("PAUSED", [["RESUME", true, func(): resume_pressed.emit()]])
+	var pause_box: VBoxContainer = _pause_panel.find_child("Body", true, false).get_parent()
+	var row3 := HBoxContainer.new()
+	row3.add_theme_constant_override("separation", 12)
+	for spec in [["END RUN", func(): end_pressed.emit()], ["RESTART", func(): restart_pressed.emit()],
+			["MENU", func(): menu_pressed.emit()]]:
+		var b := _button(spec[0])
+		b.custom_minimum_size = Vector2(170, 64)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(spec[1])
+		row3.add_child(b)
+	pause_box.add_child(row3)
 	# Text size for the popups, right in the pause menu.
 	var size_row := HBoxContainer.new()
 	size_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -258,7 +279,7 @@ func _build() -> void:
 	size_row.add_child(minus)
 	size_row.add_child(_popup_size_label)
 	size_row.add_child(plus)
-	_pause_panel.find_child("Body", true, false).add_child(size_row)
+	pause_box.add_child(size_row)
 	# Results overlay
 	_results_panel = _make_center_panel("", [["DRIVE AGAIN", true, func(): restart_pressed.emit()],
 		["MENU", false, func(): menu_pressed.emit()]], true)
@@ -335,9 +356,10 @@ func _layout() -> void:
 	_damage_bar.size = Vector2(190, 22)
 	_damage_bar.position = s.position + Vector2(2, 100)
 	_dist.size = Vector2(300, 40)
-	_dist.position = Vector2(s.end.x - 300 - 160, s.position.y + 8)
+	_dist.position = Vector2(s.end.x - 300 - 160 - 76, s.position.y + 8)
 	_pause_btn.position = Vector2(s.end.x - 64, s.position.y)
 	_cam_btn.position = Vector2(s.end.x - 64 - 76, s.position.y)
+	_eye_btn.position = Vector2(s.end.x - 64 - 76 * 2, s.position.y)
 	_flow_bar.size = Vector2(minf(420, s.size.x * 0.34), 46)
 	_flow_bar.position = Vector2(vp.x * 0.5 - _flow_bar.size.x * 0.5, s.position.y + 4)
 	var gr := _gauge_rect()
@@ -364,6 +386,32 @@ func _draw_camera_icon() -> void:
 	_cam_btn.draw_rect(Rect2(c + Vector2(-7, -15), Vector2(14, 6)), ink)
 	_cam_btn.draw_circle(c + Vector2(0, 1.5), 7.5, Color(0.1, 0.1, 0.12))
 	_cam_btn.draw_circle(c + Vector2(0, 1.5), 4.0, ink)
+
+
+## Eye glyph for the clean-view button.
+func _draw_eye_icon() -> void:
+	var c := _eye_btn.size * 0.5
+	var ink := Color(1, 1, 1, 0.9)
+	var top := PackedVector2Array()
+	var bottom := PackedVector2Array()
+	for i in 17:
+		var u := -1.0 + 2.0 * i / 16.0
+		var h := 11.0 * (1.0 - u * u)
+		top.append(c + Vector2(u * 18.0, -h))
+		bottom.append(c + Vector2(u * 18.0, h))
+	_eye_btn.draw_polyline(top, ink, 2.5, true)
+	_eye_btn.draw_polyline(bottom, ink, 2.5, true)
+	_eye_btn.draw_circle(c, 6.5, ink)
+	_eye_btn.draw_circle(c, 2.8, Color(0.1, 0.1, 0.12))
+
+
+## Clean view on/off: everything on screen fades out, but stays where it is
+## and keeps working (touch areas don't depend on what is drawn).
+func set_clean_view(on: bool) -> void:
+	clean_view = on
+	var a := 0.0 if on else 1.0
+	for n in _gameplay_nodes:
+		create_tween().tween_property(n, "modulate:a", a, 0.25)
 
 
 # ---------------------------------------------------------------- touch
@@ -981,6 +1029,7 @@ func hide_all() -> void:
 
 func show_playing() -> void:
 	_set_gameplay_visible(true)
+	_reset_clean_view()
 	_pause_panel.visible = false
 	_results_panel.visible = false
 	clear_touches()
@@ -989,6 +1038,7 @@ func show_playing() -> void:
 ## During a wreck: only the score and the popups stay on screen.
 func show_crash() -> void:
 	clear_touches()
+	_reset_clean_view()   # the wreck, score and TAP TO SKIP show again
 	for n in [_controls, _gauge, _flow_bar, _mult, _damage_bar]:
 		n.visible = false
 	if _skip == null:
@@ -1002,6 +1052,12 @@ func show_crash() -> void:
 	_skip.visible = true
 	_skip.modulate.a = 0.0
 	create_tween().tween_property(_skip, "modulate:a", 1.0, 0.4).set_delay(0.5)
+
+
+func _reset_clean_view() -> void:
+	clean_view = false
+	for n in _gameplay_nodes:
+		n.modulate.a = 1.0
 
 
 func show_pause(on: bool) -> void:

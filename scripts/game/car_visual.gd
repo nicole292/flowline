@@ -47,6 +47,9 @@ const NO_DRL := []
 # Cars whose paint ignores the generated texture's smudgy shading and its derived
 # detail normal map: flat, clean paint with only the real panel gaps kept.
 const CLEAN_PAINT := ["vanta"]
+# Cars whose lower sides are tucked in under the body: a wider, car-shaped
+# ground shade, so they sit on the road like the rest.
+const WIDE_SHADE := ["vanta"]
 var _flames: Array[ShaderMaterial] = []
 var _flame_k := 0.0
 var _flame_nodes: Array[MeshInstance3D] = []
@@ -1106,6 +1109,41 @@ func _relative_xform(n: Node3D) -> Transform3D:
 	return xf
 
 
+## A car-shaped soft shade (white, alpha = shade): even under the body,
+## fading over the outer part to nothing at the edge.
+static func _box_shadow_texture() -> ImageTexture:
+	var w := 64
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in h:
+		var v := absf((y + 0.5) / h * 2.0 - 1.0)
+		for x in w:
+			var u := absf((x + 0.5) / w * 2.0 - 1.0)
+			var a := (1.0 - smoothstep(0.62, 1.0, u)) * (1.0 - smoothstep(0.8, 1.0, v))
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	return ImageTexture.create_from_image(img)
+
+
+## The bike contact shadow (white, alpha = shade): across u, along v.
+static func _bike_shadow_texture() -> ImageTexture:
+	var w := 32
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in h:
+		var v := (y + 0.5) / h * 2.0 - 1.0
+		for x in w:
+			var u := (x + 0.5) / w * 2.0 - 1.0
+			# the body between the wheels: a narrow strip, thinning to the ends
+			var strip := (1.0 - smoothstep(0.25, 0.9, absf(u) * (1.0 + 0.6 * absf(v)))) \
+					* (1.0 - smoothstep(0.7, 0.98, absf(v))) * 0.5
+			# the tyres' contact patches (wheels about two thirds of the way out)
+			var patch := 0.0
+			for c in [-0.66, 0.66]:
+				patch = maxf(patch, exp(-pow((v - c) / 0.16, 2.0) - pow(u / 0.32, 2.0)))
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(strip + patch * 0.75, 0.0, 1.0)))
+	return ImageTexture.create_from_image(img)
+
+
 func _add_shadow() -> void:
 	var q := MeshInstance3D.new()
 	var mesh := QuadMesh.new()
@@ -1113,23 +1151,25 @@ func _add_shadow() -> void:
 	# not a halo round the car
 	mesh.size = Vector2(width + 0.12, length + 0.25)
 	q.material_override = shared_material("Shadow")
+	if _model_id.trim_prefix("tr_") in WIDE_SHADE:
+		# Tucked-in lower sides: the sun shadow falls under the car, so it
+		# looked to float beside the others. A car-shaped soft shade that
+		# reaches just past the sills, as theirs does.
+		mesh.size = Vector2(width + 0.7, length + 0.35)
+		if not _shared.has("ShadowWide"):
+			var mw := (shared_material("Shadow") as BaseMaterial3D).duplicate() as BaseMaterial3D
+			mw.albedo_color = Color(0, 0, 0, 0.66)
+			mw.albedo_texture = _box_shadow_texture()
+			_shared["ShadowWide"] = mw
+		q.material_override = _shared["ShadowWide"]
 	if is_bike:
-		# A slim, soft shadow round the tyres, not the rider's arm span.
-		mesh.size = Vector2(0.62, length * 0.95)
+		# A bike's own shape, not a round blob: a slim strip along the bike,
+		# darkest where the two tyres meet the road, soft tapered ends.
+		mesh.size = Vector2(0.72, length * 1.05)
 		if not _shared.has("ShadowBike"):
 			var mb := (shared_material("Shadow") as BaseMaterial3D).duplicate() as BaseMaterial3D
-			mb.albedo_color = Color(0, 0, 0, 0.32)
-			# Fuller than the cars' fade (most of theirs is under the body):
-			# even shade out to half way, then a soft edge, so it shows.
-			var g := Gradient.new()
-			g.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-			g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.85), Color(1, 1, 1, 0)])
-			var tex := GradientTexture2D.new()
-			tex.gradient = g
-			tex.fill = GradientTexture2D.FILL_RADIAL
-			tex.fill_from = Vector2(0.5, 0.5)
-			tex.fill_to = Vector2(0.5, 0.0)
-			mb.albedo_texture = tex
+			mb.albedo_color = Color(0, 0, 0, 0.85)
+			mb.albedo_texture = _bike_shadow_texture()
 			_shared["ShadowBike"] = mb
 		q.material_override = _shared["ShadowBike"]
 	q.mesh = mesh

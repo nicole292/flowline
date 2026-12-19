@@ -1242,14 +1242,29 @@ func _menu_camera(dt: float) -> void:
 	var ang := _menu_t * (0.08 if garage else 0.12) + 0.6 + _menu_drag
 	var k := 0.72 if player_view.is_bike else 1.0  # a bike is half a car long: come closer
 	var dist := (7.4 if garage else 7.5) * k
+	var vp := get_viewport().get_visible_rect().size
+	var aspect := vp.x / maxf(vp.y, 1.0)
+	var space := menu.garage_space() if garage else Vector2(0.5, 1.0)
+	var fov := 44.0 if garage else 48.0
+	if garage:
+		# Narrow space beside the panel (iPads): widen the view until the car,
+		# about 5.2 m across at its widest turn, fits in it (stepping back put
+		# the roadside barrier between the camera and the car).
+		var need := 5.2 * k / (2.0 * dist * space.y * aspect * 0.92)
+		fov = maxf(fov, rad_to_deg(2.0 * atan(need)))
 	if _args.has("menu-dist"):   # harness: close-up screenshots
 		dist = float(_args["menu-dist"])
 	var want := target + Vector3(sin(ang) * dist, 1.45 if garage else 1.6, cos(ang) * dist)
 	camera.global_position = camera.global_position.lerp(want, 1.0 - exp(-6.0 * dt)) \
 			if _menu_t > 0.2 else want
 	camera.look_at(target + Vector3(0, 0.75 if player_view.is_bike else 0.55, 0))
-	camera.fov = 44.0 if garage else 48.0
-	camera.h_offset = lerpf(camera.h_offset, (1.1 if garage else -2.4) * k, 1.0 - exp(-5.0 * dt))
+	camera.fov = fov
+	var off := -2.4 * k
+	if garage:
+		# The car in the open space left of the info panel on every screen
+		# shape (a fixed offset left it half under the panel on wide phones).
+		off = (0.5 - space.x) * 2.0 * aspect * dist * tan(deg_to_rad(camera.fov * 0.5))
+	camera.h_offset = lerpf(camera.h_offset, off, 1.0 - exp(-5.0 * dt))
 
 
 ## Harness (--lineup): every player car in its own colour, two staggered rows

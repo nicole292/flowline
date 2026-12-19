@@ -73,15 +73,10 @@ func setup(data: SaveData) -> void:
 		save.refunded = 0
 
 
-## The player's light/dark choice; until they make one, whatever the phone
-## uses (dark when the device can't tell us).
+## The player's light/dark choice; dark until they pick light in the settings
+## (a new install starts dark whatever the phone uses).
 func _theme_choice() -> String:
-	var t := str(save.settings.get("theme", ""))
-	if t == "light" or t == "dark":
-		return t
-	if DisplayServer.is_dark_mode_supported() and not DisplayServer.is_dark_mode():
-		return "light"
-	return "dark"
+	return "light" if str(save.settings.get("theme", "")) == "light" else "dark"
 
 
 func _build_all() -> void:
@@ -1070,6 +1065,21 @@ func back_pressed() -> bool:
 		return false
 	_go_back()
 	return true
+
+
+## Garage: the open space for the car between the arrows, clear of the info
+## panel, as parts of the screen width: x = its middle (0 left .. 1 right),
+## y = its width. Any screen shape (wide phones, iPads).
+func garage_space() -> Vector2:
+	var gar: Control = _screens.get("garage")
+	var w := get_viewport_rect().size.x
+	if gar == null or w <= 0:
+		return Vector2(0.4, 0.5)
+	var left: Control = gar.get_node("Prev")
+	var right: Control = gar.get_node("Next")
+	var a := left.position.x + left.size.x
+	var b := right.position.x
+	return Vector2(clampf((a + b) * 0.5 / w, 0.2, 0.5), clampf((b - a) / w, 0.2, 0.8))
 
 
 func current_screen() -> String:
