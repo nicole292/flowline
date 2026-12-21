@@ -481,8 +481,20 @@ func _paint(n: Node, paint: Material) -> void:
 				mi.set_surface_override_material(i, _carbon())   # dark trim: real carbon weave
 			elif src and src.resource_name == "Caliper" and src is BaseMaterial3D:
 				_marker = (src as BaseMaterial3D).albedo_color
+				if mi.name == "SteerWheel":   # the wheel's top marker: white on every car (playtest)
+					mi.set_surface_override_material(i, _white_marker())
 	for c in n.get_children():
 		_paint(c, paint)
+
+
+static var _white_mark: StandardMaterial3D
+static func _white_marker() -> StandardMaterial3D:
+	if _white_mark == null:
+		_white_mark = StandardMaterial3D.new()
+		_white_mark.albedo_color = Color(0.9, 0.9, 0.88)
+		_white_mark.roughness = 0.6
+		_white_mark.cull_mode = BaseMaterial3D.CULL_DISABLED   # see the grain note below
+	return _white_mark
 
 
 ## Interior surfaces with real material grain instead of flat grey plastic:

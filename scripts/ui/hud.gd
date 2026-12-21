@@ -778,8 +778,8 @@ func _draw_wheel() -> void:
 		ci.draw_colored_polygon(pts, fill)
 		ci.draw_line(pts[0], pts[1], line, w, true)
 		ci.draw_line(pts[2], pts[3], line, w, true)
-	# Top-centre marker: a solid red stripe, like the one on the cockpit wheel.
-	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 6, Color(0.92, 0.12, 0.08, 1.0), ro - ri - w * 2.0, true)
+	# Top-centre marker: a solid white stripe, like the one on the cockpit wheel.
+	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 6, Color(1, 1, 1, 0.95), ro - ri - w * 2.0, true)
 	# Hub = horn.
 	var hub := r * 0.3
 	ci.draw_circle(Vector2.ZERO, hub, Color(1, 1, 1, 0.2) if horn_held else fill)
