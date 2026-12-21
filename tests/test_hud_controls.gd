@@ -205,3 +205,31 @@ func test_clean_view_hides_hud_but_keeps_controls() -> void:
 	t.check(not h.clean_view, "a new run starts with the HUD shown")
 	h.clear_touches()
 	h.free()
+
+
+func test_iphone_notch_keeps_top_row_apart() -> void:
+	# iPhone in landscape: the notch side and the far side are both inset.
+	Hud.fake_insets = Vector4(62.0 / 874.0, 0.0, 62.0 / 874.0, 21.0 / 402.0)
+	var h := _hud(false, "wheel")
+	h._layout()
+	var flow_end := h._flow_bar.position.x + h._flow_bar.size.x
+	var dist_text_left := h._dist.position.x + h._dist.size.x - Hud.DIST_ROOM
+	t.check(flow_end <= dist_text_left - 8.0, "FLOW bar ends before the km reading (%d vs %d)" % [flow_end, dist_text_left])
+	t.check(h._flow_bar.position.x >= h._safe.position.x + Hud.SCORE_ROOM, "FLOW bar clear of the score")
+	t.check(h._flow_bar.size.x >= 200.0, "FLOW bar still a usable length (%d)" % h._flow_bar.size.x)
+	t.check(h._score.position.x >= h.get_viewport_rect().size.x * 0.07, "score clear of the notch")
+	h.popup("NEAR MISS", "+50", Color.WHITE)
+	var box: Control = h._popup_root.get_child(h._popup_root.get_child_count() - 1)
+	t.check(box.position.y >= h._damage_bar.position.y + h._damage_bar.size.y, "popup text sits under the CAR bar")
+	t.check(box.position.x >= h._safe.position.x, "popup text clear of the notch")
+	Hud.fake_insets = Vector4.ZERO
+	h.clear_touches()
+	h.free()
+
+
+func test_right_to_left_phone_language_keeps_layout() -> void:
+	# Hebrew / Arabic phones: the game must not flip to right-to-left.
+	t.check(int(ProjectSettings.get_setting("internationalization/rendering/root_node_layout_direction", 0)) == 1,
+			"root layout forced left-to-right")
+	t.check(not bool(ProjectSettings.get_setting("internationalization/rendering/force_right_to_left_layout_direction", false)),
+			"no forced right-to-left")

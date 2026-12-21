@@ -226,6 +226,9 @@ func _ready() -> void:
 	# A phone screen is small in the hand: draw all menus and the HUD 1.3x
 	# larger there (the layouts then see about 985 x 554 units).
 	_phone_ui = phone or _args.has("phone")
+	if _args.get("safe", "") == "iphone":   # harness: an iPhone's notch + home bar, landscape (874 x 402 pt, insets 62/62/21)
+		Hud.fake_insets = Vector4(62.0 / 874.0, 0.0, 62.0 / 874.0, 21.0 / 402.0)
+		MenuUI.fake_insets = Hud.fake_insets
 	_update_ui_scale()
 	get_tree().root.size_changed.connect(_update_ui_scale)
 	_stage("loading save (%s)" % ("found" if FileAccess.file_exists(save.path) else "none: fresh install"))

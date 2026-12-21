@@ -167,10 +167,16 @@ func toast(text: String, color := UiTheme.ACCENT) -> void:
 	tw.tween_property(_toast, "modulate:a", 0.0, 0.5)
 
 
+static var fake_insets := Vector4.ZERO   ## harness: pretend phone insets (l, t, r, b fractions)
+
+
 func _safe_rect() -> Rect2:
 	var vp := get_viewport_rect().size
 	var safe := Rect2(Vector2.ZERO, vp)
-	if OS.has_feature("mobile"):
+	if fake_insets != Vector4.ZERO:   # harness (game.gd --safe=iphone)
+		safe = Rect2(vp * Vector2(fake_insets.x, fake_insets.y),
+				vp * Vector2(1.0 - fake_insets.x - fake_insets.z, 1.0 - fake_insets.y - fake_insets.w))
+	elif OS.has_feature("mobile"):
 		var ds := Rect2(DisplayServer.get_display_safe_area())
 		var scr := Vector2(DisplayServer.screen_get_size())
 		if scr.x > 0:
@@ -431,24 +437,9 @@ func _build_garage() -> Control:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	panel.add_child(v)
-	var head := HBoxContainer.new()
-	_g["count"] = _label("", "Caption", 15)
-	_g["class"] = _label("", "Caption", 15)
-	_g["class"].add_theme_color_override("font_color", UiTheme.AMBER)
-	_g["class"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(_g["class"])
-	head.add_child(_g["count"])
-	v.add_child(head)
-	_g["name"] = _label("", "Heading", 36)
-	v.add_child(_g["name"])
-	# Real numbers and what the car is like to drive.
-	_g["perf"] = _label("", "", 19)
-	_g["perf"].add_theme_color_override("font_color", UiTheme.AMBER)
-	v.add_child(_g["perf"])
-	_g["blurb"] = _label("", "Caption", 15)
-	_g["blurb"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_g["blurb"].custom_minimum_size = Vector2(200, 0)
-	v.add_child(_g["blurb"])
+	# Only the UPGRADE / PAINT / RIMS / PLATE tabs stay at the top; the car's
+	# name, numbers, text and the tab's rows all scroll together under them,
+	# so a short phone screen can still reach everything.
 	var tg := ButtonGroup.new()
 	var tabs := _segment(v)
 	for t in [["UPGRADE", "upgrade"], ["PAINT", "paint"], ["RIMS", "rims"], ["PLATE", "plate"]]:
@@ -460,14 +451,37 @@ func _build_garage() -> Control:
 		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tabs.add_child(chip)
 	var scroll := ScrollContainer.new()
+	scroll.name = "Scroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.scroll_deadzone = NO_DRAG
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var inner := VBoxContainer.new()
+	inner.add_theme_constant_override("separation", 10)
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(inner)
+	v.add_child(scroll)
+	var head := HBoxContainer.new()
+	_g["count"] = _label("", "Caption", 15)
+	_g["class"] = _label("", "Caption", 15)
+	_g["class"].add_theme_color_override("font_color", UiTheme.AMBER)
+	_g["class"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_g["class"])
+	head.add_child(_g["count"])
+	inner.add_child(head)
+	_g["name"] = _label("", "Heading", 36)
+	inner.add_child(_g["name"])
+	# Real numbers and what the car is like to drive.
+	_g["perf"] = _label("", "", 19)
+	_g["perf"].add_theme_color_override("font_color", UiTheme.AMBER)
+	inner.add_child(_g["perf"])
+	_g["blurb"] = _label("", "Caption", 15)
+	_g["blurb"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_g["blurb"].custom_minimum_size = Vector2(200, 0)
+	inner.add_child(_g["blurb"])
 	_g["tab"] = VBoxContainer.new()
 	_g["tab"].add_theme_constant_override("separation", 6)
 	_g["tab"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_g["tab"])
-	v.add_child(scroll)
+	inner.add_child(_g["tab"])
 	_g["action"] = _button("", true, func(): _garage_action())
 	_g["action"].custom_minimum_size = Vector2(0, 58)
 	_g["action"].add_theme_font_size_override("font_size", 26)

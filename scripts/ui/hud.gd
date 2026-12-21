@@ -103,6 +103,9 @@ var _cam_btn: Button
 var _eye_btn: Button
 var clean_view := false
 var _safe := Rect2()
+## Harness: pretend to be a phone with these screen-edge insets (fractions of
+## the screen: left, top, right, bottom), e.g. an iPhone's notch and home bar.
+static var fake_insets := Vector4.ZERO
 var _gameplay_nodes: Array[Control] = []
 
 
@@ -327,11 +330,17 @@ func _make_center_panel(title: String, buttons: Array, side_by_side := false) ->
 	return holder
 
 
+const SCORE_ROOM := 200.0   ## score / CAR bar block, top left
+const DIST_ROOM := 140.0    ## "999.99 km" at the distance's size
+
 func _layout() -> void:
 	var vp := get_viewport_rect().size
 	# Respect notches / rounded corners on phones.
 	var safe := Rect2(Vector2.ZERO, vp)
-	if OS.has_feature("mobile"):
+	if fake_insets != Vector4.ZERO:
+		safe = Rect2(vp * Vector2(fake_insets.x, fake_insets.y),
+				vp * Vector2(1.0 - fake_insets.x - fake_insets.z, 1.0 - fake_insets.y - fake_insets.w))
+	elif OS.has_feature("mobile"):
 		var ds := Rect2(DisplayServer.get_display_safe_area())
 		var scr := Vector2(DisplayServer.screen_get_size())
 		if scr.x > 0:
@@ -355,13 +364,23 @@ func _layout() -> void:
 	_mult.position = s.position + Vector2(2, 66)
 	_damage_bar.size = Vector2(190, 22)
 	_damage_bar.position = s.position + Vector2(2, 100)
-	_dist.size = Vector2(300, 40)
-	_dist.position = Vector2(s.end.x - 300 - 160 - 76, s.position.y + 8)
 	_eye_btn.position = Vector2(s.end.x - 64, s.position.y)   # the very corner: easy to find again
 	_pause_btn.position = Vector2(s.end.x - 64 - 76, s.position.y)
 	_cam_btn.position = Vector2(s.end.x - 64 - 76 * 2, s.position.y)
-	_flow_bar.size = Vector2(minf(420, s.size.x * 0.34), 46)
-	_flow_bar.position = Vector2(vp.x * 0.5 - _flow_bar.size.x * 0.5, s.position.y + 4)
+	# Distance just left of the buttons. It is right-aligned: DIST_ROOM is
+	# kept free for the longest reading ("999.99 km").
+	_dist.size = Vector2(300, 40)
+	_dist.position = Vector2(_cam_btn.position.x - 14 - 300, s.position.y + 8)
+	# FLOW bar centred on the screen, but never into the score or the
+	# distance: on an iPhone the notch takes room on both sides, and a full
+	# width bar ran into the km reading.
+	var lo := s.position.x + SCORE_ROOM + 16.0
+	var hi := _cam_btn.position.x - 14.0 - DIST_ROOM - 16.0
+	var half := minf(210.0, s.size.x * 0.17)
+	half = minf(half, (hi - lo) * 0.5)
+	var cx := clampf(vp.x * 0.5, lo + half, hi - half)
+	_flow_bar.size = Vector2(half * 2.0, 46)
+	_flow_bar.position = Vector2(cx - half, s.position.y + 4)
 	var gr := _gauge_rect()
 	_gauge.size = gr.size
 	_gauge.position = gr.position
@@ -739,15 +758,14 @@ func _draw_wheel() -> void:
 	var r := _wheel_radius()
 	var held := _wheel_touch != -1
 	var ang := clampf(_wheel_angle + external_steer * WHEEL_LOCK, -WHEEL_LOCK, WHEEL_LOCK)
-	# A solid black wheel (playtest: "make the wheel black"), its edges a soft
-	# grey line so it still reads over a dark road; a touch lighter when held.
-	var line := Color(1, 1, 1, 0.38 if held else 0.22)
-	var fill := Color(0.085, 0.09, 0.1, 0.96) if held else Color(0.03, 0.032, 0.038, 0.92)
+	# Glass, like the brake and BOOST: dark see-through with a white rim.
+	var line := Color(1, 1, 1, 0.9 if held else 0.6)
+	var fill := Color(1, 1, 1, 0.14) if held else Color(0.03, 0.035, 0.045, 0.3)
 	var w := maxf(2.0, 2.0 * _k())
 	var ro := r * 0.95      # rim, outer and inner edge
 	var ri := r * 0.74
 	ci.draw_set_transform(_wheel_center(), ang, Vector2.ONE)
-	# The rim as a black ring, flat at the bottom like a sports wheel.
+	# The rim as a glass ring, flat at the bottom like a sports wheel.
 	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, 0.0, TAU, 72, fill, ro - ri, true)
 	ci.draw_arc(Vector2.ZERO, ro, 0.0, TAU, 72, line, w, true)
 	ci.draw_arc(Vector2.ZERO, ri, 0.0, TAU, 72, line, w, true)
@@ -764,7 +782,7 @@ func _draw_wheel() -> void:
 	ci.draw_arc(Vector2.ZERO, (ro + ri) * 0.5, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 6, Color(0.92, 0.12, 0.08, 1.0), ro - ri - w * 2.0, true)
 	# Hub = horn.
 	var hub := r * 0.3
-	ci.draw_circle(Vector2.ZERO, hub, Color(0.16, 0.17, 0.19, 0.96) if horn_held else fill)
+	ci.draw_circle(Vector2.ZERO, hub, Color(1, 1, 1, 0.2) if horn_held else fill)
 	ci.draw_arc(Vector2.ZERO, hub, 0.0, TAU, 40, line, w, true)
 	_draw_horn_icon(hub * 0.6, Color(1, 1, 1, 0.95) if horn_held else Color(1, 1, 1, 0.6))
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -998,7 +1016,8 @@ func popup(text: String, sub: String, color: Color, big := false) -> void:
 	_popup_root.add_child(box)
 	var sz := box.get_combined_minimum_size()
 	box.size = Vector2(vp.x * 0.4, sz.y)
-	box.position = Vector2(vp.x * 0.02, vp.y * 0.235)
+	# Under the CAR bar, inside the safe area (clear of an iPhone's notch).
+	box.position = Vector2(_safe.position.x + 2.0, maxf(vp.y * 0.235, _safe.position.y + 132.0))
 	box.pivot_offset = Vector2(0.0, sz.y * 0.5)
 	box.scale = Vector2(0.7, 0.7)
 	var tw := box.create_tween()
