@@ -183,6 +183,12 @@ func _ready() -> void:
 	_stage("game script running: %s %s, %s, %s" % [OS.get_name(), OS.get_version(), OS.get_model_name(),
 			RenderingServer.get_video_adapter_name()])
 	RenderingServer.frame_post_draw.connect(func(): _stage("first frame drawn"), CONNECT_ONE_SHOT)
+	# The game is English-only. On a phone set to Hebrew or Arabic, Godot would
+	# take the phone's language and flip every screen right-to-left (buttons
+	# swapped, HUD pushed off the edge). Keep English, left-to-right, always
+	# (project.godot root_node_layout_direction = Left-to-Right).
+	_stage("phone language %s, game uses en" % OS.get_locale())
+	TranslationServer.set_locale("en")
 	_parse_args()
 	if _args.is_empty() or _args.has("splash"):
 		_splash = Splash.new()
@@ -1154,9 +1160,9 @@ func _process(dt: float) -> void:
 		_fps_frames += 1
 		_fps_worst = maxf(_fps_worst, dt)
 		if _fps_t >= 1.0:
-			_fps_label.text = "%d FPS   worst %d ms   %s   3D %d%%%s   build %s" % [_fps_frames, int(_fps_worst * 1000.0),
+			_fps_label.text = "%d FPS   worst %d ms   %s   3D %d%%%s" % [_fps_frames, int(_fps_worst * 1000.0),
 					RenderingServer.get_current_rendering_method(), int(round(get_viewport().scaling_3d_scale * 100.0)),
-					"" if not _shadows_cut else "   no shadows", ProjectSettings.get_setting("application/config/version", "?")]
+					"" if not _shadows_cut else "   no shadows"]
 			_fps_t = 0.0
 			_fps_frames = 0
 			_fps_worst = 0.0
