@@ -52,7 +52,7 @@ If the phone asks to allow the installation, tap **Install**.
 The app opens and closes 8 times. Do not touch the phone.
 It should end with `Done: 8 of 8 runs worked`. **Send me that text before going on.**
 
-## Part 6: Performance test (about an hour)
+## Part 6: Performance test (about 2.5 hours, with cooling breaks)
 
     python tools\bench\phone_bench.py performance
 

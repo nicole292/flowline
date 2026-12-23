@@ -44,6 +44,32 @@ SCENES = {
     "garage_swap": ["--menu", "--screen=garage", "--bp-swap=3"],
 }
 serial = None
+RAW = os.path.join(OUT, "raw")           # full logs of the test app, one file per run
+HOT_BATTERY, HOT_SKIN = 42.0, 43.0       # C: the tests stop here (provisional), or at any Android heat warning
+
+
+class TooHot(Exception):
+    pass
+
+
+def heat_check(s):
+    """Any thermal warning from Android, or a hot battery / case, ends the tests."""
+    if (s["thermal_status"] or 0) >= 1 or (s["temp_c"] or 0) >= HOT_BATTERY or (s["skin_c"] or 0) >= HOT_SKIN:
+        raise TooHot("heat status %s, battery %s C, case %s C" % (s["thermal_status"], s["temp_c"], s["skin_c"]))
+
+
+def locked():
+    return "isKeyguardShowing=true" in sh("dumpsys window | grep isKeyguardShowing")
+
+
+def wait_unlocked(minutes=15):
+    """The lock screen is the owner's: ask, never bypass."""
+    t0 = time.time()
+    while locked():
+        if time.time() - t0 > minutes * 60:
+            die("the phone is locked. Unlock it and start again.")
+        print("   the phone is locked: please unlock it ...")
+        time.sleep(10)
 
 
 def die(msg):
@@ -156,6 +182,39 @@ def gpu_file():
     return None
 
 
+METERS = "cat /sys/kernel/gpu/gpu_clock /sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq 2>/dev/null | tr '\\n' ' '"
+
+
+def raw_log(name):
+    """Everything the test app (only this app) writes to the phone log, with times."""
+    os.makedirs(RAW, exist_ok=True)
+    uid = re.search(r"userId=(\d+)", sh("dumpsys package " + PKG))
+    path = os.path.join(RAW, "%s_%s.log" % (datetime.datetime.now().strftime("%Y%m%d_%H%M%S"), name))
+    f = open(path, "w", encoding="utf-8", errors="replace")
+    p = subprocess.Popen([ADB, "-s", serial, "logcat", "-v", "threadtime"] + (["--uid=" + uid.group(1)] if uid else ["-s", "godot"]),
+                         stdout=f, stderr=subprocess.STDOUT)
+    return p, f, path
+
+
+def quality_steps(raw_path):
+    """The game's own 'auto quality' lines: [seconds after the measured part began, text]; and app interruptions."""
+    steps, t_json, pauses, warm = [], None, 0, None
+    for l in open(raw_path, encoding="utf-8", errors="replace"):
+        m = re.match(r"\d\d-\d\d (\d\d):(\d\d):(\d\d\.\d+)", l)
+        if not m:
+            continue
+        t = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
+        if "warm-up done" in l:
+            warm = t
+        elif "auto quality:" in l:
+            steps.append([t, l.split("auto quality:")[1].strip()])
+        elif "BENCHJSON " in l:
+            t_json = t
+        elif "OnPause: Godot" in l and t_json is None:
+            pauses += 1
+    return [[round(t - warm, 1) if warm is not None else None, x] for t, x in steps], pauses
+
+
 def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
     """One launch of the test app. mode: 'free' (no cap, no auto quality), '30' or '60'."""
     args = SCENES[scene] + ["--car=" + car, "--bp-name=%s_%s" % (scene, mode), "--bp-secs=%d" % secs, "--bp-warm=%d" % warm,
@@ -166,8 +225,11 @@ def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
     if cold:
         sh("pm clear " + PKG)       # the test app's own data only: a first launch after install
     sh("input keyevent KEYCODE_WAKEUP")
+    wait_unlocked()
     before = phone_state()
+    heat_check(before)
     adb("logcat", "-c")
+    rawp, rawf, raw_path = raw_log("%s_%s%s" % (scene, mode, "_cold" if cold else ""))
     log = subprocess.Popen([ADB, "-s", serial, "logcat", "-v", "raw", "-s", "godot"], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
     lines, found = [], {}
@@ -183,17 +245,30 @@ def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
     threading.Thread(target=reader, daemon=True).start()
     sh("am start -W -n %s --es bench '%s'" % (ACT, " ".join(args)), check=True)
     t0, samples, pss, busy, next_s = time.time(), [], None, [], time.time() + warm
-    limit, gone = secs + warm + 120, 0
+    limit, gone, hot, polls = secs + warm + 120, 0, None, []
+    clocks, mem_at = [], t0 + (warm * 0.5 if not cold else 1e9)
     while not found and time.time() - t0 < limit:
         time.sleep(2 if gpu else 3)
         if gpu and time.time() - t0 > warm + 8:
             v = num(r"(\d+)", sh("cat " + gpu))
             if v is not None:
                 busy.append(v)
+                c = [float(x) for x in sh(METERS % 6).split() if x.isdigit()]
+                if len(c) == 2:
+                    clocks.append([c[0] / 1000.0, c[1] / 1000.0])
+        if time.time() >= mem_at:      # reading memory is heavy: only during warm-up, never while measuring
+            mem_at = 1e18
+            pss = (num(r"TOTAL PSS:\s+(\d+)", sh("dumpsys meminfo " + PKG)) or 0) / 1024.0 or None
         if time.time() >= next_s:
             next_s = time.time() + every
+            polls.append(round(time.time(), 1))
             samples.append(phone_state())
-            if pss is None or every >= 30:
+            try:
+                heat_check(samples[-1])
+            except TooHot as e:
+                hot = str(e)
+                break
+            if every >= 30:
                 v = num(r"TOTAL PSS:\s+(\d+)", sh("dumpsys meminfo " + PKG)) or num(r"TOTAL\s+(\d+)", sh("dumpsys meminfo " + PKG))
                 pss = max(pss or 0, (v or 0) / 1024.0)
         gone = 0 if sh("pidof " + PKG) else gone + 1
@@ -201,13 +276,28 @@ def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
             break
     after = phone_state()
     log.kill()
+    time.sleep(0.5)
+    rawp.kill()
+    rawf.close()
     sh("am force-stop " + PKG)
+    steps, pauses = quality_steps(raw_path)
     r = dict(found)
+    if hot:
+        r = {"error": "stopped, too hot: " + hot}
+    elif pauses:
+        r["error"] = "interrupted: the app was sent to the background"
     if "frame" not in r:
         r["error"] = r.get("error") or ("the app closed before finishing" if gone >= 3 else "no result in time")
         tail = [l for l in lines if l][-6:]
         print("   FAILED: %s\n     %s" % (r["error"], "\n     ".join(tail)))
     boot = [int(m.group(1)) for l in lines for m in [re.match(r"\[startup\]\s+(\d+) ms\s+warm-up done", l)] if m]
+    if clocks:
+        r["gpu_mhz"], r["cpu_big_mhz"] = [round(st.mean(c[k] for c in clocks)) for k in (0, 1)]
+    if r.get("frame"):
+        r["low1_fps"] = round(1000.0 / r["frame"]["p99"], 1)      # the speed of the slowest 1% of frames
+        w, h = [int(x) for x in r["window"].split("x")]
+        r["res_end"] = "%dx%d" % (round(w * r["scale_end"]), round(h * r["scale_end"]))
+    r.update(raw_log=os.path.basename(raw_path), quality_steps=steps, polls=polls, hot=hot)
     r.update(scene=scene, mode=mode, cold=cold, car=car, before=before, after=after, samples=samples,
              pss_mb=round(pss, 1) if pss else None, gpu_busy_pct=round(st.mean(busy), 1) if busy else None,
              warmup_done_ms=boot[0] if boot else None, windows=[l[9:] for l in lines if l.startswith("BENCHWIN ")],
@@ -219,6 +309,8 @@ def show(r):
     if "frame" not in r or not r["frame"]:
         return
     f = r["frame"]
+    print("   3D %s | 1%% low %.1f FPS | GPU %s%% at %s MHz | quality steps %d | %s MB | freezes %s" % (r.get("res_end"), r.get("low1_fps", 0),
+          r.get("gpu_busy_pct"), r.get("gpu_mhz"), len(r.get("quality_steps", [])), r.get("pss_mb"), " ".join(r["hitch_list"]) or "none"))
     print("   %5.1f FPS | frame p95 %5.1f  p99 %5.1f ms | CPU logic %4.1f + render %4.1f ms | %d freezes | %d draws | battery %.1f C" % (
         f["fps"], f["p95"], f["p99"], r["logic_cpu"]["avg"], r["render_cpu"]["avg"], r["hitches"], r["draws"], r["after"]["temp_c"] or 0))
 
@@ -241,7 +333,9 @@ def cool(limit, wait_min=15):
             print("   still %.1f C after %d min: carrying on (noted in the results)" % (c, wait_min))
             return False
         print("   cooling down: %.1f C, waiting for %.1f C ..." % (c, limit))
-        time.sleep(30)
+        for _ in range(2):          # keeps the unlocked screen from switching off and locking
+            sh("input keyevent KEYCODE_WAKEUP")
+            time.sleep(14)
 
 
 def warnings(info, battery=False):
@@ -269,20 +363,31 @@ def suite(kind, plan, car):
     print("GPU load readable on this phone: %s" % ("yes" if gpu else "no"))
     print("%d runs, about %d minutes. Leave the phone alone, screen on, not covered.\n" % (
         len(plan), sum(p[2] + 25 for p in plan) / 60 + 1))
-    runs, path = [], None
+    runs, path, last = [], None, None
     for i, (scene, mode, secs) in enumerate(plan):
-        cool(limit)
+        if mode != last:            # between groups; inside a group the runs follow each other like real play
+            cool(limit)
+        last = mode
         cold = scene == "day" and mode == "first"
         print("[%d/%d] %s, %s" % (i + 1, len(plan), scene, {"free": "no frame cap", "first": "first launch"}.get(mode, mode + " FPS")))
-        r = run(scene, car, "60" if cold else mode, secs, gpu=gpu, cold=cold)
-        if cold:
+        for attempt in (1, 2):
+            try:
+                r = run(scene, car, "60" if cold else mode, secs, gpu=gpu, cold=cold)
+            except TooHot as e:
+                r = {"scene": scene, "mode": mode, "error": "not started, too hot: %s" % e, "hot": str(e)}
+            if not str(r.get("error", "")).startswith("interrupted"):
+                break
+            print("   interrupted (the app went to the background)%s" % (": trying once more" if attempt == 1 else ""))
+        if cold and "before" in r:
             r["mode"] = "first"
             print("   ready to drive after %s ms" % r["warmup_done_ms"])
         show(r)
         runs.append(r)
         path = save(kind, info, runs) if path is None else path
         json.dump({"kind": kind, "phone": info, "runs": runs}, open(path, "w", encoding="utf-8"), indent=1)
-    bad = [r for r in runs if "frame" not in r]
+        if r.get("hot"):
+            die("TOO HOT (%s). Results so far are in %s" % (r["hot"], path))
+    bad = [r for r in runs if "frame" not in r or r.get("error")]
     print("\nDone: %d of %d runs worked. Saved in %s" % (len(runs) - len(bad), len(runs), path))
     if bad:
         sys.exit(1)
@@ -401,11 +506,11 @@ def main():
     elif a.command == "quick":
         suite("quick", [("day", "first", 15)] + [(s, "60", 15) for s in SCENES], a.car)
     elif a.command == "performance":
-        plan = [("day", "first", 20)]
-        for _ in range(a.repeats):       # one full round after another, so slow warming affects all scenes alike
-            plan += [(s, "free", 40) for s in ("day", "dense", "tunnel", "night", "cockpit", "garage")]
-            plan += [(s, m, 40) for m in ("30", "60") for s in ("dense", "tunnel", "night", "cockpit")]
-            plan += [("garage_swap", "60", 30)]
+        plan = [("day", "first", 20)] * a.repeats        # cold starts, kept apart from the warmed-up runs
+        order = ["30", "60", "free"]
+        for k in range(a.repeats):       # each round begins with another group, so warming does not favour one
+            for m in order[k % 3:] + order[:k % 3]:
+                plan += [(s, m, 40) for s in SCENES if m != "free" or s != "garage_swap"]
         suite("performance", plan, a.car)
     elif a.command == "wifi":
         wifi()
