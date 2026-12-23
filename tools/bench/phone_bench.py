@@ -1,0 +1,419 @@
+"""Phone performance tests for FLOWLINE, using the separate "FLOWLINE Bench" app.
+Step-by-step guide: tools/bench/PHONE_TESTING.md
+
+    python tools/bench/phone_bench.py check         is the phone connected and ready?
+    python tools/bench/phone_bench.py install       install the newest test app
+    python tools/bench/phone_bench.py quick         every scene for a short time (does it all work?)
+    python tools/bench/phone_bench.py performance   all scenes: free-running cost, then 30 and 60 FPS
+    python tools/bench/phone_bench.py wifi          switch from the cable to Wi-Fi
+    python tools/bench/phone_bench.py battery       20 min at 30 FPS + 20 min at 60 FPS, on battery
+    python tools/bench/phone_bench.py report        summary of everything measured
+    python tools/bench/phone_bench.py uninstall     remove the test app
+
+Options: --car vortex  --apk FILE  --serial ID (more than one phone)  --minutes 20  --repeats 3
+Only ever touches the package PKG below: never the real game, never phone settings.
+"""
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+import statistics as st
+import subprocess
+import sys
+import threading
+import time
+
+PKG = "com.elishakov.flowline.bench"
+ACT = PKG + "/com.godot.game.GodotAppLauncher"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+OUT = os.path.join(ROOT, "build", "bench")
+RES = os.path.join(OUT, "results")
+SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/AppData/Local/Android/Sdk")
+ADB = os.path.join(SDK, "platform-tools", "adb.exe" if os.name == "nt" else "adb")
+
+DRIVE = ["--autopilot", "--restart", "--seed=7", "--no-autopause"]
+SCENES = {
+    "day": DRIVE + ["--env=day"],
+    "dense": DRIVE + ["--env=day", "--district=city", "--bp-dense"],
+    "tunnel": DRIVE + ["--env=day", "--road-at=1800", "--bp-loop=14"],
+    "night": DRIVE + ["--env=night", "--bp-dense"],
+    "cockpit": DRIVE + ["--env=day", "--cam=cockpit", "--bp-dense"],
+    "garage": ["--menu", "--screen=garage"],
+    "garage_swap": ["--menu", "--screen=garage", "--bp-swap=3"],
+}
+serial = None
+
+
+def die(msg):
+    print("\nSTOPPED: " + msg)
+    sys.exit(1)
+
+
+def adb(*a, check=False, timeout=20):
+    cmd = [ADB] + (["-s", serial] if serial else []) + list(a)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:   # a busy phone or weak Wi-Fi: no answer this time, not a crash
+        if check:
+            die("the phone did not answer. Unlock it, check the connection and try again.")
+        return ""
+    if check and r.returncode:
+        die((r.stderr or r.stdout).strip())
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def sh(cmd, **k):
+    return adb("shell", cmd, **k)
+
+
+def connect(want=None):
+    """Finds the one phone to use, or explains what is wrong."""
+    global serial
+    if not os.path.exists(ADB):
+        die("adb not found at " + ADB)
+    subprocess.run([ADB, "start-server"], capture_output=True)
+    rows = [l.split() for l in adb("devices").splitlines()[1:] if l.strip()]
+    # emulators on this PC are not phones: ignored unless asked for by name
+    rows = [r for r in rows if (r[0] == want if want else not r[0].startswith("emulator-"))]
+    if not rows:
+        die("no phone found. Plug it in, unlock it, and check USB debugging is on (guide, part 1).")
+    if any(r[1] == "unauthorized" for r in rows):
+        die("the phone has not allowed this PC yet. Unlock it and tap ALLOW on the 'USB debugging' question.")
+    ok = [r[0] for r in rows if r[1] == "device"]
+    if not ok:
+        die("the phone is connected but not ready (%s). Unplug it, plug it in again." % rows[0][1])
+    if len(ok) > 1:
+        wifi = [s for s in ok if ":" in s]
+        if len(wifi) == 1 and len(ok) == 2 and want is None:
+            ok = wifi     # the same phone by cable and Wi-Fi
+        else:
+            die("more than one device. Unplug the others, or add --serial with one of: " + ", ".join(ok))
+    serial = ok[0]
+
+
+def num(pat, text, scale=1.0):
+    m = re.search(pat, text)
+    return float(m.group(1)) * scale if m else None
+
+
+def phone_state():
+    b = sh("dumpsys battery")
+    t = sh("dumpsys thermalservice")
+    cur = t.split("Current temperatures from HAL:")[-1]
+    skin = [float(v) for v, n in re.findall(r"mValue=([-\d.]+), mType=\d+, mName=([^,]*)", cur) if "skin" in n.lower()]
+    cc = num(r"Charge counter: (\d+)", b)
+    return {"time": round(time.time(), 1), "level": num(r"\n\s*level: (\d+)", b), "temp_c": num(r"\n\s*temperature: (-?\d+)", b, 0.1),
+            "charge_mah": cc / 1000.0 if cc else None,
+            "plugged": bool(re.search(r"(AC|USB|Wireless|Dock) powered: true", b)),
+            "thermal_status": num(r"Thermal Status: (\d+)", t), "skin_c": max(skin) if skin else None}
+
+
+def phone_info():
+    p = lambda k: sh("getprop " + k)
+    ram = num(r"MemTotal:\s+(\d+)", sh("cat /proc/meminfo"))
+    gl = re.search(r"GLES: (.*)", sh("dumpsys SurfaceFlinger"))
+    return {"ram_gb": round(ram / 1048576.0, 1) if ram else None, "gpu": gl.group(1).strip() if gl else "?",
+            "cpu_max_ghz": round(max([int(x) for x in sh("cat /sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_max_freq 2>/dev/null").split() if x.isdigit()] or [0]) / 1e6, 2),
+            "model": (p("ro.product.manufacturer") + " " + p("ro.product.model")).strip(), "android": p("ro.build.version.release"),
+            "chip": p("ro.soc.model") or p("ro.board.platform"), "abi": p("ro.product.cpu.abi"),
+            "screen": sh("wm size").split(":")[-1].strip(),
+            "brightness": sh("settings get system screen_brightness"), "auto_brightness": sh("settings get system screen_brightness_mode"),
+            "power_saver": sh("settings get global low_power"), "airplane": sh("settings get global airplane_mode_on")}
+
+
+def installed():
+    return ("package:" + PKG) in sh("pm list packages " + PKG).split()
+
+
+def newest_apk(path):
+    if path:
+        return path
+    apks = sorted(glob.glob(os.path.join(OUT, "flowline-bench-*.apk")), key=os.path.getmtime)
+    if not apks:
+        die("no test app has been built yet (tools/bench/build_bench.sh).")
+    return apks[-1]
+
+
+def install(path):
+    f = newest_apk(path)
+    print("Installing %s ... (allow it on the phone if asked)" % os.path.basename(f))
+    r = subprocess.run([ADB, "-s", serial, "install", "-r", f], capture_output=True, text=True, timeout=600)
+    if "Success" not in r.stdout:
+        die("install failed: " + (r.stdout + r.stderr).strip()[-400:])
+    print("Installed. The phone now has a second icon, 'FLOWLINE Bench'. Your real FLOWLINE is untouched.")
+
+
+GPU_FILES = ["/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", "/sys/class/misc/mali0/device/utilization",
+             "/sys/kernel/gpu/gpu_busy"]
+
+
+def gpu_file():
+    for f in GPU_FILES:
+        if re.match(r"\s*\d+", sh("cat %s 2>/dev/null" % f)):
+            return f
+    return None
+
+
+def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
+    """One launch of the test app. mode: 'free' (no cap, no auto quality), '30' or '60'."""
+    args = SCENES[scene] + ["--car=" + car, "--bp-name=%s_%s" % (scene, mode), "--bp-secs=%d" % secs, "--bp-warm=%d" % warm,
+                            "--bp-cap=" + ("60" if mode == "free" else mode)]
+    if mode == "free":
+        args += ["--uncapped", "--bench"]
+    sh("am force-stop " + PKG)
+    if cold:
+        sh("pm clear " + PKG)       # the test app's own data only: a first launch after install
+    sh("input keyevent KEYCODE_WAKEUP")
+    before = phone_state()
+    adb("logcat", "-c")
+    log = subprocess.Popen([ADB, "-s", serial, "logcat", "-v", "raw", "-s", "godot"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+    lines, found = [], {}
+
+    def reader():
+        for l in log.stdout:
+            lines.append(l.rstrip())
+            if l.startswith("BENCHJSON "):
+                try:
+                    found.update(json.loads(l[10:]))
+                except ValueError:
+                    found["error"] = "unreadable result"
+    threading.Thread(target=reader, daemon=True).start()
+    sh("am start -W -n %s --es bench '%s'" % (ACT, " ".join(args)), check=True)
+    t0, samples, pss, busy, next_s = time.time(), [], None, [], time.time() + warm
+    limit, gone = secs + warm + 120, 0
+    while not found and time.time() - t0 < limit:
+        time.sleep(2 if gpu else 3)
+        if gpu and time.time() - t0 > warm + 8:
+            v = num(r"(\d+)", sh("cat " + gpu))
+            if v is not None:
+                busy.append(v)
+        if time.time() >= next_s:
+            next_s = time.time() + every
+            samples.append(phone_state())
+            if pss is None or every >= 30:
+                v = num(r"TOTAL PSS:\s+(\d+)", sh("dumpsys meminfo " + PKG)) or num(r"TOTAL\s+(\d+)", sh("dumpsys meminfo " + PKG))
+                pss = max(pss or 0, (v or 0) / 1024.0)
+        gone = 0 if sh("pidof " + PKG) else gone + 1
+        if gone >= 3 and not found:
+            break
+    after = phone_state()
+    log.kill()
+    sh("am force-stop " + PKG)
+    r = dict(found)
+    if "frame" not in r:
+        r["error"] = r.get("error") or ("the app closed before finishing" if gone >= 3 else "no result in time")
+        tail = [l for l in lines if l][-6:]
+        print("   FAILED: %s\n     %s" % (r["error"], "\n     ".join(tail)))
+    boot = [int(m.group(1)) for l in lines for m in [re.match(r"\[startup\]\s+(\d+) ms\s+warm-up done", l)] if m]
+    r.update(scene=scene, mode=mode, cold=cold, car=car, before=before, after=after, samples=samples,
+             pss_mb=round(pss, 1) if pss else None, gpu_busy_pct=round(st.mean(busy), 1) if busy else None,
+             warmup_done_ms=boot[0] if boot else None, windows=[l[9:] for l in lines if l.startswith("BENCHWIN ")],
+             errors=[l for l in lines if "SCRIPT ERROR" in l][:5])
+    return r
+
+
+def show(r):
+    if "frame" not in r or not r["frame"]:
+        return
+    f = r["frame"]
+    print("   %5.1f FPS | frame p95 %5.1f  p99 %5.1f ms | CPU logic %4.1f + render %4.1f ms | %d freezes | %d draws | battery %.1f C" % (
+        f["fps"], f["p95"], f["p99"], r["logic_cpu"]["avg"], r["render_cpu"]["avg"], r["hitches"], r["draws"], r["after"]["temp_c"] or 0))
+
+
+def save(kind, info, runs):
+    os.makedirs(RES, exist_ok=True)
+    f = os.path.join(RES, "%s_%s.json" % (datetime.datetime.now().strftime("%Y%m%d_%H%M%S"), kind))
+    json.dump({"kind": kind, "phone": info, "runs": runs}, open(f, "w", encoding="utf-8"), indent=1)
+    return f
+
+
+def cool(limit, wait_min=15):
+    """Waits until the battery is cool enough that every run starts alike."""
+    t0 = time.time()
+    while True:
+        c = phone_state()["temp_c"]
+        if c is None or c <= limit:
+            return True
+        if time.time() - t0 > wait_min * 60:
+            print("   still %.1f C after %d min: carrying on (noted in the results)" % (c, wait_min))
+            return False
+        print("   cooling down: %.1f C, waiting for %.1f C ..." % (c, limit))
+        time.sleep(30)
+
+
+def warnings(info, battery=False):
+    w = []
+    if info["auto_brightness"] == "1":
+        w.append("Adaptive brightness is ON: turn it off and set the slider to the middle.")
+    if info["power_saver"] == "1":
+        w.append("Battery Saver is ON: turn it off, it slows the phone down.")
+    if battery and info["airplane"] != "1":
+        w.append("Airplane mode is off: turn it on, then turn Wi-Fi back on.")
+    for x in w:
+        print("  ! " + x)
+    return w
+
+
+def suite(kind, plan, car):
+    info = phone_info()
+    print("Phone: %(model)s, Android %(android)s, chip %(chip)s, screen %(screen)s" % info)
+    if not installed():
+        die("the test app is not installed: run  install  first.")
+    warnings(info)
+    base = phone_state()["temp_c"] or 30.0
+    limit = max(base + 2.0, 30.0)
+    gpu = gpu_file()
+    print("GPU load readable on this phone: %s" % ("yes" if gpu else "no"))
+    print("%d runs, about %d minutes. Leave the phone alone, screen on, not covered.\n" % (
+        len(plan), sum(p[2] + 25 for p in plan) / 60 + 1))
+    runs, path = [], None
+    for i, (scene, mode, secs) in enumerate(plan):
+        cool(limit)
+        cold = scene == "day" and mode == "first"
+        print("[%d/%d] %s, %s" % (i + 1, len(plan), scene, {"free": "no frame cap", "first": "first launch"}.get(mode, mode + " FPS")))
+        r = run(scene, car, "60" if cold else mode, secs, gpu=gpu, cold=cold)
+        if cold:
+            r["mode"] = "first"
+            print("   ready to drive after %s ms" % r["warmup_done_ms"])
+        show(r)
+        runs.append(r)
+        path = save(kind, info, runs) if path is None else path
+        json.dump({"kind": kind, "phone": info, "runs": runs}, open(path, "w", encoding="utf-8"), indent=1)
+    bad = [r for r in runs if "frame" not in r]
+    print("\nDone: %d of %d runs worked. Saved in %s" % (len(runs) - len(bad), len(runs), path))
+    if bad:
+        sys.exit(1)
+
+
+def wifi():
+    global serial
+    if ":" in serial:
+        print("Already on Wi-Fi (%s)." % serial)
+        return
+    m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", sh("ip -f inet addr show wlan0"))
+    if not m:
+        die("the phone is not on Wi-Fi. Turn Wi-Fi on (same network as this PC) and try again.")
+    ip = m.group(1) + ":5555"
+    adb("tcpip", "5555", check=True)
+    time.sleep(3)
+    r = subprocess.run([ADB, "connect", ip], capture_output=True, text=True, timeout=30)
+    if "connected" not in r.stdout or "cannot" in r.stdout or "failed" in r.stdout:
+        die("could not connect over Wi-Fi: " + r.stdout.strip() + "\nPC and phone must be on the same Wi-Fi network (not a guest network).")
+    print("Connected over Wi-Fi. Now UNPLUG the cable, then run the battery test.")
+
+
+def battery(car, minutes):
+    info = phone_info()
+    s = phone_state()
+    print("Phone: %(model)s, Android %(android)s" % info)
+    if not installed():
+        die("the test app is not installed.")
+    if s["level"] is None:
+        die("the phone did not answer. Unlock it, check the connection and try again.")
+    if s["plugged"]:
+        die("the phone is charging. Run  wifi  first, then unplug the cable.")
+    if (s["level"] or 0) < 60:
+        die("battery is at %d%%. Charge it to 80-90%% first." % s["level"])
+    if warnings(info, battery=True):
+        die("fix the points above, then run it again.")
+    runs, path = [], None
+    for mode in ("30", "60"):
+        cool(32.0, 30)
+        print("Driving %d minutes at %s FPS ..." % (minutes, mode))
+        r = run("dense", car, mode, minutes * 60, every=30.0)
+        show(r)
+        a, b = r["before"], r["after"]
+        if a["charge_mah"] and b["charge_mah"]:
+            r["used_mah"] = round(a["charge_mah"] - b["charge_mah"], 1)
+        print("   battery %s%% -> %s%%, used %s mAh; %.1f -> %.1f C; worst thermal status %s" % (a["level"], b["level"],
+              r.get("used_mah", "?"), a["temp_c"] or 0, b["temp_c"] or 0, max([x["thermal_status"] or 0 for x in r["samples"]] or [0])))
+        if any(x["plugged"] for x in r["samples"]):
+            r["error"] = "charging during the test"
+            print("   NOT VALID: the phone was charging.")
+        runs.append(r)
+        path = save("battery", info, runs) if path is None else path
+        json.dump({"kind": "battery", "phone": info, "runs": runs}, open(path, "w", encoding="utf-8"), indent=1)
+    print("Saved in " + path)
+
+
+def report():
+    groups, phones = {}, set()
+    for f in sorted(glob.glob(os.path.join(RES, "*.json"))):
+        d = json.load(open(f, encoding="utf-8"))
+        if d["kind"] == "quick":
+            continue
+        phones.add(d["phone"]["model"])
+        for r in d["runs"]:
+            if r.get("frame") and not r.get("error"):
+                groups.setdefault((d["phone"]["model"], r["build"], r["car"], d["kind"], r["scene"], r["mode"]), []).append(r)
+    if not groups:
+        die("no results yet (quick runs are not counted).")
+    out = ["# FLOWLINE phone results", "", "Median of the repeats; +/- is the spread between repeats (how repeatable the test is).",
+           "GPU ms is not reported by OpenGL on most phones; 'GPU load' is the phone's own meter, when it lets us read it.", "",
+           "| Phone | Build | Car | Test | Scene | Mode | Runs | FPS | p95 ms | p99 ms | Late % | Freezes | Logic CPU ms | Render CPU ms | GPU load % | Draws | App memory MB | Battery C | mAh |",
+           "|" + "---|" * 19]
+
+    def med(rs, fn, d=1):
+        v = [x for x in (fn(r) for r in rs) if x is not None]
+        if not v:
+            return "-"
+        m = st.median(v)
+        s = "%.*f" % (d, m)
+        return s + (" +/-%.0f%%" % (100 * (max(v) - min(v)) / 2 / m) if len(v) > 1 and m else "")
+    for k, rs in sorted(groups.items()):
+        f = rs[0]["frame"] if k[4] != "tunnel" or not rs[0]["tunnel"] else None
+        fr = (lambda r: r["frame"]) if f else (lambda r: r["tunnel"] or r["frame"])   # tunnel: only frames inside
+        out.append("| %s | %s | %s | %s | %s | %s | %d | " % (*k, len(rs)) + " | ".join([
+            med(rs, lambda r: fr(r)["fps"]), med(rs, lambda r: fr(r)["p95"]), med(rs, lambda r: fr(r)["p99"]),
+            med(rs, lambda r: r["late_pct"]), str(sum(r["hitches"] for r in rs)), med(rs, lambda r: r["logic_cpu"]["avg"], 2),
+            med(rs, lambda r: r["render_cpu"]["avg"], 2), med(rs, lambda r: r["gpu_busy_pct"], 0), med(rs, lambda r: r["draws"], 0),
+            med(rs, lambda r: r["pss_mb"], 0), med(rs, lambda r: r["after"]["temp_c"]), med(rs, lambda r: r.get("used_mah"), 0)]) + " |")
+    f = os.path.join(OUT, "report.md")
+    open(f, "w", encoding="utf-8").write("\n".join(out) + "\n")
+    print("\n".join(out[5:]) + "\n\nSaved in " + f)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=["check", "install", "quick", "performance", "wifi", "battery", "report", "uninstall"])
+    p.add_argument("--car", default="vortex")
+    p.add_argument("--apk")
+    p.add_argument("--serial")
+    p.add_argument("--minutes", type=int, default=20)
+    p.add_argument("--repeats", type=int, default=3)
+    a = p.parse_args()
+    if a.command == "report":
+        return report()
+    connect(a.serial)
+    if a.command == "check":
+        i, s = phone_info(), phone_state()
+        print("CONNECTED: %(model)s\n  Android %(android)s, chip %(chip)s (%(abi)s), screen %(screen)s" % i)
+        print("  GPU %(gpu)s\n  RAM %(ram_gb)s GB, fastest CPU core %(cpu_max_ghz)s GHz" % i)
+        print("  Real FLOWLINE on this phone: %s (never touched by these tests)" % ("yes" if "package:com.elishakov.flowline" in sh("pm list packages com.elishakov.flowline").split() else "no"))
+        print("  Battery %s%%, %s C, %s; heat status %s (0 = cool)" % (s["level"], s["temp_c"], "charging" if s["plugged"] else "not charging", s["thermal_status"]))
+        print("  Test app: %s" % ("installed" if installed() else "not installed yet"))
+        warnings(i)
+    elif a.command == "install":
+        install(a.apk)
+    elif a.command == "quick":
+        suite("quick", [("day", "first", 15)] + [(s, "60", 15) for s in SCENES], a.car)
+    elif a.command == "performance":
+        plan = [("day", "first", 20)]
+        for _ in range(a.repeats):       # one full round after another, so slow warming affects all scenes alike
+            plan += [(s, "free", 40) for s in ("day", "dense", "tunnel", "night", "cockpit", "garage")]
+            plan += [(s, m, 40) for m in ("30", "60") for s in ("dense", "tunnel", "night", "cockpit")]
+            plan += [("garage_swap", "60", 30)]
+        suite("performance", plan, a.car)
+    elif a.command == "wifi":
+        wifi()
+    elif a.command == "battery":
+        battery(a.car, a.minutes)
+    elif a.command == "uninstall":
+        print(adb("uninstall", PKG) or "was not installed")
+
+
+if __name__ == "__main__":
+    main()
