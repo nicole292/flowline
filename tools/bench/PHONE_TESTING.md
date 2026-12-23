@@ -59,18 +59,42 @@ It should end with `Done: 8 of 8 runs worked`. **Send me that text before going 
 It drives by day, in dense traffic, through tunnels, at night, in the cockpit view and
 shows the garage. Everything is repeated 3 times. It pauses when the phone gets warm.
 
-## Part 7: Battery and heat test (about 45 minutes)
+## Part 7: Battery and heat test (two runs of 35 minutes, unplugged)
 
-A phone on a cable is charging, so this one runs over Wi-Fi. Cable still plugged in:
+30 FPS and 60 FPS are separate runs, so that both start from the same charge and temperature.
+
+**Prepare the phone (the same for every run):**
+
+1. Turn **adaptive brightness** off and set the slider to the middle. Do not move it again
+   until all battery runs are done; the test stops if the brightness has changed.
+2. Turn **Battery Saver** off. Turn **airplane mode** on, then **Wi-Fi** back on.
+3. Charge to **80-85%**. Let the phone rest until it feels cool.
+4. Put it on a hard table, not on fabric, out of the sun. Turn the volume down.
+
+**Run 1**, cable still plugged in, phone unlocked:
 
     python tools\bench\phone_bench.py wifi
 
 When it says connected, **unplug the cable**, then:
 
-    python tools\bench\phone_bench.py battery
+    python tools\bench\phone_bench.py battery --fps 30
 
-It drives 20 minutes at 30 FPS and 20 minutes at 60 FPS. To see how repeatable the
-numbers are, do this part again on another day, starting at the same battery level.
+Leave the phone alone for 35 minutes. It may first wait for the phone to cool to 30 C.
+
+**Run 2:** plug in, charge to 80-85% again, let it cool, unplug, then:
+
+    python tools\bench\phone_bench.py battery --fps 60
+
+If the phone was restarted in between, do the `wifi` step again. Afterwards plug the
+cable in and close the Wi-Fi connection:
+
+    python tools\bench\phone_bench.py cable
+
+To see how repeatable the numbers are, repeat both on another day, 60 FPS first.
+
+The test stops by itself on an Android heat warning, at 42 C battery or 43 C case; what
+was measured until then is saved. Some phones slow their graphics chip down without any
+warning. The results keep those parts, listed apart as "slowed by the phone".
 
 ## Part 8: See the results
 

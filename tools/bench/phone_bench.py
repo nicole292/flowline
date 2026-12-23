@@ -6,11 +6,12 @@ Step-by-step guide: tools/bench/PHONE_TESTING.md
     python tools/bench/phone_bench.py quick         every scene for a short time (does it all work?)
     python tools/bench/phone_bench.py performance   all scenes: free-running cost, then 30 and 60 FPS
     python tools/bench/phone_bench.py wifi          switch from the cable to Wi-Fi
-    python tools/bench/phone_bench.py battery       20 min at 30 FPS + 20 min at 60 FPS, on battery
+    python tools/bench/phone_bench.py battery --fps 30    30 min of driving on battery (then recharge, and --fps 60)
+    python tools/bench/phone_bench.py cable         close the Wi-Fi connection again after the battery test
     python tools/bench/phone_bench.py report        summary of everything measured
     python tools/bench/phone_bench.py uninstall     remove the test app
 
-Options: --car vortex  --apk FILE  --serial ID (more than one phone)  --minutes 20  --repeats 3
+Options: --car vortex  --apk FILE  --serial ID (more than one phone)  --minutes 30  --repeats 3
 Only ever touches the package PKG below: never the real game, never phone settings.
 """
 import argparse
@@ -185,6 +186,64 @@ def gpu_file():
 METERS = "cat /sys/kernel/gpu/gpu_clock /sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq 2>/dev/null | tr '\\n' ' '"
 
 
+TRACE = ("while true; do echo $(date +%H:%M:%S) $(cat /sys/class/misc/mali0/device/utilization 2>/dev/null || echo x) "
+         "$(cat /sys/kernel/gpu/gpu_clock 2>/dev/null || echo x) $(cat /sys/class/power_supply/battery/siop_level 2>/dev/null || echo x) "
+         "$(cat /sys/class/power_supply/battery/temp 2>/dev/null || echo x) $(cat /sys/class/power_supply/battery/current_now 2>/dev/null || echo x) "
+         "$(cat /sys/devices/system/cpu/cpu6/cpufreq/scaling_cur_freq 2>/dev/null || echo x); sleep SECS; done")
+SLOW_MHZ = 600    # S10 GPU: 702 MHz at full speed; the phone's own slowdown holds it near 377
+
+
+def clock_s(t):
+    h, m, x = t.split(":")
+    return int(h) * 3600 + int(m) * 60 + float(x)
+
+
+def trace_rows(lines):
+    """Phone meters, one row per line: time, GPU %, GPU MHz, Samsung power limit (100 = none), battery C, mA, big CPU MHz."""
+    rows = []
+    for l in lines:
+        v = l.split()
+        if len(v) == 7 and v[0].count(":") == 2:
+            n = [float(x) if re.fullmatch(r"-?\d+(\.\d+)?", x) else None for x in v[1:]]
+            rows.append([v[0], n[0], n[1] / 1000.0 if n[1] is not None else None, n[2], n[3] / 10.0 if n[3] is not None else None, n[4],
+                         n[5] / 1000.0 if n[5] is not None else None])
+    return rows
+
+
+def tag_windows(raw_path, rows, target):
+    """Every 10 s window of the run with the meters of the same 10 s. slowed = the phone held the GPU down AND the
+    target was missed (a low GPU speed at full FPS is only the phone saving power)."""
+    out = []
+    for l in open(raw_path, encoding="utf-8", errors="replace"):
+        m = re.match(r"\d\d-\d\d (\S+).*BENCHWIN (\d+) fps=([\d.]+) p95=([\d.]+) p99=([\d.]+) scale=([\d.]+) shadows=(\w+)", l)
+        if not m:
+            continue
+        end = clock_s(m[1])
+        near = [r for r in rows if 0 <= (end - clock_s(r[0])) % 86400 <= 10.5]
+        med = lambda k: st.median([r[k] for r in near if r[k] is not None]) if any(r[k] is not None for r in near) else None
+        mhz, limit, fps = med(2), med(3), float(m[3])
+        out.append({"t": int(m[2]), "fps": fps, "p95": float(m[4]), "p99": float(m[5]), "scale": float(m[6]), "shadows": m[7],
+                    "gpu_pct": med(1), "gpu_mhz": mhz, "power_limit": limit, "temp_c": med(4), "ma": med(5), "cpu_big_mhz": med(6),
+                    "limited": limit is not None and limit < 100,
+                    "slowed": None if mhz is None else mhz < SLOW_MHZ and fps < 0.95 * target})   # None: no meter reading
+    return out
+
+
+def split_summary(wins):
+    """Slowed and full-speed windows apart; both are kept."""
+    def one(ws):
+        return {"seconds": 10 * len(ws)} | ({k: round(st.median(w[k] for w in ws), 1) for k in ("fps", "p95", "p99")} if ws else {})
+    lim = [w["t"] for w in wins if w["limited"]]
+    slow = [w["t"] for w in wins if w["slowed"]]
+    return {"full_speed": one([w for w in wins if w["slowed"] is False]), "unknown": one([w for w in wins if w["slowed"] is None]), "slowed": one([w for w in wins if w["slowed"]]),
+            "first_power_limit_s": lim[0] if lim else None, "first_slowed_s": slow[0] if slow else None}
+
+
+def keep_awake():
+    """A key press that does nothing: stops the unlocked screen from switching off (WAKEUP does not)."""
+    sh("input keyevent KEYCODE_SHIFT_LEFT")
+
+
 def raw_log(name):
     """Everything the test app (only this app) writes to the phone log, with times."""
     os.makedirs(RAW, exist_ok=True)
@@ -215,7 +274,7 @@ def quality_steps(raw_path):
     return [[round(t - warm, 1) if warm is not None else None, x] for t, x in steps], pauses
 
 
-def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
+def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False, trace_s=2):
     """One launch of the test app. mode: 'free' (no cap, no auto quality), '30' or '60'."""
     args = SCENES[scene] + ["--car=" + car, "--bp-name=%s_%s" % (scene, mode), "--bp-secs=%d" % secs, "--bp-warm=%d" % warm,
                             "--bp-cap=" + ("60" if mode == "free" else mode)]
@@ -243,6 +302,18 @@ def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
                 except ValueError:
                     found["error"] = "unreadable result"
     threading.Thread(target=reader, daemon=True).start()
+    trace, stop = [], threading.Event()
+
+    def tracer():                       # starts again if a weak Wi-Fi drops it
+        while not stop.is_set():
+            q = subprocess.Popen([ADB, "-s", serial, "shell", TRACE.replace("SECS", str(trace_s))], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True)
+            tr_proc[:] = [q]
+            for l in q.stdout:
+                trace.append(l)
+            stop.wait(2)
+    tr_proc = []
+    threading.Thread(target=tracer, daemon=True).start()
     sh("am start -W -n %s --es bench '%s'" % (ACT, " ".join(args)), check=True)
     t0, samples, pss, busy, next_s = time.time(), [], None, [], time.time() + warm
     limit, gone, hot, polls = secs + warm + 120, 0, None, []
@@ -268,17 +339,36 @@ def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
             except TooHot as e:
                 hot = str(e)
                 break
-            if every >= 30:
+            if every >= 30 and len(samples) % 10 == 0:      # long runs: memory every 5 minutes (watching for leaks)
                 v = num(r"TOTAL PSS:\s+(\d+)", sh("dumpsys meminfo " + PKG)) or num(r"TOTAL\s+(\d+)", sh("dumpsys meminfo " + PKG))
                 pss = max(pss or 0, (v or 0) / 1024.0)
-        gone = 0 if sh("pidof " + PKG) else gone + 1
+        up = sh("echo up; pidof " + PKG).split()
+        gone = gone + 1 if up == ["up"] else 0       # no answer at all is a lost connection, not a closed app
+        if log.poll() is not None:                   # the live log broke off: look in the phone's own copy
+            if ":" in serial:
+                subprocess.run([ADB, "connect", serial], capture_output=True, timeout=30)
+            for l in adb("logcat", "-d", "-v", "raw", "-s", "godot").splitlines():
+                if l.startswith("BENCHJSON "):
+                    found.update(json.loads(l[10:]))
         if gone >= 3 and not found:
             break
     after = phone_state()
+    stop.set()
+    for q in tr_proc:
+        q.kill()
+    saved = adb("logcat", "-d", "-v", "raw", "-s", "godot", timeout=60)
+    if not found and not hot:            # the live log broke off (Wi-Fi): the phone still has the lines
+        for l in saved.splitlines():
+            if l.startswith("BENCHJSON "):
+                found.update(json.loads(l[10:]))
     log.kill()
     time.sleep(0.5)
     rawp.kill()
     rawf.close()
+    if saved.count("BENCHWIN ") > open(raw_path, encoding="utf-8", errors="replace").read().count("BENCHWIN "):
+        full = adb("logcat", "-d", "-v", "threadtime", "-s", "godot", timeout=60)
+        raw_path = raw_path[:-4] + "_phone_copy.log"     # the broken-off log is kept beside it
+        open(raw_path, "w", encoding="utf-8").write(full)
     sh("am force-stop " + PKG)
     steps, pauses = quality_steps(raw_path)
     r = dict(found)
@@ -297,6 +387,10 @@ def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False):
         r["low1_fps"] = round(1000.0 / r["frame"]["p99"], 1)      # the speed of the slowest 1% of frames
         w, h = [int(x) for x in r["window"].split("x")]
         r["res_end"] = "%dx%d" % (round(w * r["scale_end"]), round(h * r["scale_end"]))
+    rows = trace_rows(trace)
+    # the garage and menus are always limited to 30 FPS by the game
+    wins = tag_windows(raw_path, rows, 30 if scene.startswith("garage") or mode == "30" else 60)
+    r.update(trace=rows, tagged=wins, split=split_summary(wins))
     r.update(raw_log=os.path.basename(raw_path), quality_steps=steps, polls=polls, hot=hot)
     r.update(scene=scene, mode=mode, cold=cold, car=car, before=before, after=after, samples=samples,
              pss_mb=round(pss, 1) if pss else None, gpu_busy_pct=round(st.mean(busy), 1) if busy else None,
@@ -334,7 +428,7 @@ def cool(limit, wait_min=15):
             return False
         print("   cooling down: %.1f C, waiting for %.1f C ..." % (c, limit))
         for _ in range(2):          # keeps the unlocked screen from switching off and locking
-            sh("input keyevent KEYCODE_WAKEUP")
+            keep_awake()
             time.sleep(14)
 
 
@@ -410,7 +504,12 @@ def wifi():
     print("Connected over Wi-Fi. Now UNPLUG the cable, then run the battery test.")
 
 
-def battery(car, minutes):
+START_CHARGE = (80, 85)      # %: every battery run starts here
+START_TEMP = 30.0            # C, or cooler
+
+
+def battery(car, minutes, fps):
+    """One long unplugged drive. 30 and 60 FPS are separate runs, so both start from the same charge and temperature."""
     info = phone_info()
     s = phone_state()
     print("Phone: %(model)s, Android %(android)s" % info)
@@ -420,28 +519,36 @@ def battery(car, minutes):
         die("the phone did not answer. Unlock it, check the connection and try again.")
     if s["plugged"]:
         die("the phone is charging. Run  wifi  first, then unplug the cable.")
-    if (s["level"] or 0) < 60:
-        die("battery is at %d%%. Charge it to 80-90%% first." % s["level"])
+    if not START_CHARGE[0] <= s["level"] <= START_CHARGE[1]:
+        die("battery is at %d%%. Every run must start at %d-%d%%." % (s["level"], *START_CHARGE))
     if warnings(info, battery=True):
         die("fix the points above, then run it again.")
-    runs, path = [], None
-    for mode in ("30", "60"):
-        cool(32.0, 30)
-        print("Driving %d minutes at %s FPS ..." % (minutes, mode))
-        r = run("dense", car, mode, minutes * 60, every=30.0)
-        show(r)
-        a, b = r["before"], r["after"]
-        if a["charge_mah"] and b["charge_mah"]:
-            r["used_mah"] = round(a["charge_mah"] - b["charge_mah"], 1)
-        print("   battery %s%% -> %s%%, used %s mAh; %.1f -> %.1f C; worst thermal status %s" % (a["level"], b["level"],
-              r.get("used_mah", "?"), a["temp_c"] or 0, b["temp_c"] or 0, max([x["thermal_status"] or 0 for x in r["samples"]] or [0])))
-        if any(x["plugged"] for x in r["samples"]):
-            r["error"] = "charging during the test"
-            print("   NOT VALID: the phone was charging.")
-        runs.append(r)
-        path = save("battery", info, runs) if path is None else path
-        json.dump({"kind": "battery", "phone": info, "runs": runs}, open(path, "w", encoding="utf-8"), indent=1)
-    print("Saved in " + path)
+    old = [json.load(open(f, encoding="utf-8")) for f in sorted(glob.glob(os.path.join(RES, "*_battery.json")))]
+    old = [d for d in old if d["phone"].get("brightness") != info["brightness"] and d["phone"]["model"] == info["model"]]
+    if old:
+        die("brightness is %s, but an earlier battery test used %s. Set the same brightness." % (info["brightness"], old[-1]["phone"]["brightness"]))
+    if not cool(START_TEMP, 40):
+        die("the phone did not cool to %.0f C. Try again in a cooler place." % START_TEMP)
+    limit = sh("cat /sys/class/power_supply/battery/siop_level 2>/dev/null")
+    if limit.isdigit() and int(limit) < 100:
+        die("the phone is still limiting its power (%s%%). Let it cool longer." % limit)
+    print("Driving %d minutes at the %s FPS setting. Do not touch the phone or plug it in ..." % (minutes, fps))
+    r = run("dense", car, fps, minutes * 60, every=30.0, trace_s=5)
+    show(r)
+    a, b = r["before"], r["after"]
+    if a["charge_mah"] and b["charge_mah"]:
+        r["used_mah"] = round(a["charge_mah"] - b["charge_mah"], 1)
+        r["mah_per_hour"] = round(r["used_mah"] * 3600.0 / max(b["time"] - a["time"], 1.0))
+    print("   battery %s%% -> %s%%, used %s mAh (%s per hour); %.1f -> %.1f C; worst Android heat status %s" % (a["level"], b["level"],
+          r.get("used_mah", "?"), r.get("mah_per_hour", "?"), a["temp_c"] or 0, b["temp_c"] or 0,
+          max([x["thermal_status"] or 0 for x in r["samples"]] or [0])))
+    print("   full speed: %(full_speed)s\n   slowed by the phone: %(slowed)s\n   no meter reading: %(unknown)s\n   power limit after %(first_power_limit_s)s s, slowed after %(first_slowed_s)s s" % r["split"])
+    if any(x["plugged"] for x in r["samples"]):
+        r["error"] = "charging during the test"
+        print("   NOT VALID: the phone was charging.")
+    print("Saved in " + save("battery", info, [r]))
+    if r.get("hot"):
+        die("TOO HOT (%s). The results up to that point are saved." % r["hot"])
 
 
 def report():
@@ -483,11 +590,12 @@ def report():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["check", "install", "quick", "performance", "wifi", "battery", "report", "uninstall"])
+    p.add_argument("command", choices=["check", "install", "quick", "performance", "wifi", "cable", "battery", "report", "uninstall"])
     p.add_argument("--car", default="vortex")
     p.add_argument("--apk")
     p.add_argument("--serial")
-    p.add_argument("--minutes", type=int, default=20)
+    p.add_argument("--minutes", type=int, default=30)
+    p.add_argument("--fps", choices=["30", "60"])
     p.add_argument("--repeats", type=int, default=3)
     a = p.parse_args()
     if a.command == "report":
@@ -515,7 +623,11 @@ def main():
     elif a.command == "wifi":
         wifi()
     elif a.command == "battery":
-        battery(a.car, a.minutes)
+        if not a.fps:
+            die("add --fps 30 or --fps 60.")
+        battery(a.car, a.minutes, a.fps)
+    elif a.command == "cable":
+        print(adb("usb") or "Wi-Fi connection closed.")
     elif a.command == "uninstall":
         print(adb("uninstall", PKG) or "was not installed")
 
