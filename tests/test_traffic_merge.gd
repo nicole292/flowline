@@ -45,3 +45,73 @@ func test_merging_keeps_size_lamps_and_shadow() -> void:
 				"%s: details and mirrors are merged into the body" % id)
 		a.free()
 		b.free()
+
+
+const SHADOW_ONLY := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+
+
+## Triangles of the car's visible model meshes, and what casts its shadow. A
+## car set up again keeps the old model until the end of the frame: skipped.
+func _count(cv: CarVisual) -> Dictionary:
+	var out := {"visible": 0, "shadow": []}
+	var todo: Array[Node] = [cv]
+	while not todo.is_empty():
+		var n: Node = todo.pop_back()
+		if n.is_queued_for_deletion():
+			continue
+		todo.append_array(n.get_children())
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		if mi.cast_shadow == SHADOW_ONLY:
+			out["shadow"].append("SolidShadow" if mi.mesh is BoxMesh else "BodyShadow")
+		elif mi.mesh is ArrayMesh:
+			for i in mi.mesh.get_surface_count():
+				out["visible"] += (mi.mesh as ArrayMesh).surface_get_array_index_len(i) / 3
+	return out
+
+
+func _traffic_ids() -> Array:
+	var ids := CarCatalog.TRAFFIC.map(func(e): return e["id"])
+	ids.append_array((load("res://scripts/game/game.gd") as GDScript).get_script_constant_map()["WRECK_MODELS"].values())
+	return ids
+
+
+## The traffic Vanta once drew its body twice: the shadow-only copy had become
+## visible. Merging may never add visible triangles, on any car, and every
+## merged car has exactly one thing that casts its body's sun shadow.
+func test_merging_never_draws_a_body_twice() -> void:
+	for id in _traffic_ids():
+		var a := _make(id, false)
+		var b := _make(id, true)
+		var plain := _count(a)
+		var merged := _count(b)
+		t.check(merged["visible"] == plain["visible"], "%s: merged car draws the same triangles (%d, unmerged %d)" % [id, merged["visible"], plain["visible"]])
+		if not b.is_bike:
+			var want := ["SolidShadow"] if id == "tr_vanta" else ["BodyShadow"]
+			t.check(merged["shadow"] == want, "%s: one shadow caster %s, has %s" % [id, want, merged["shadow"]])
+		a.free()
+		b.free()
+
+
+func test_shadow_casters_survive_reuse_and_hiding() -> void:
+	var cv := _make("tr_vanta", true)
+	var fresh := _count(cv)
+	for id in ["tr_vortex", "tr_vanta", "t_bus", "tr_vanta", "tr_vanta"]:
+		cv.setup(id, Color.RED, true)
+		var now := _count(cv)
+		t.check(now["shadow"] == (["SolidShadow"] if id == "tr_vanta" else ["BodyShadow"]), "reused as %s: %s" % [id, now["shadow"]])
+		if id == "tr_vanta":
+			t.check(now["visible"] == fresh["visible"], "reused Vanta: same triangles (%d, fresh %d)" % [now["visible"], fresh["visible"]])
+		cv.set_body_visible(false)
+		cv.set_body_visible(true)
+		cv.set_brake(true)
+		cv.set_headlights(true)
+		cv.animate(0.03, 20.0, 0.1, 0.0, 0.0)
+		t.check(_count(cv)["shadow"] == now["shadow"], "%s: hiding, lamps and driving leave the shadow alone" % id)
+	cv.free()
+	var player := CarVisual.new()
+	(Engine.get_main_loop() as SceneTree).root.add_child(player)
+	player.setup("vanta", Color.WHITE)
+	t.check(_count(player)["shadow"] == ["SolidShadow"], "the player's Vanta keeps its solid shadow")
+	player.free()

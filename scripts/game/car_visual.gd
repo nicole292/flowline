@@ -402,13 +402,17 @@ func _merge_traffic_parts() -> void:
 	var entry: Dictionary = _merged[_model_id]
 	if entry.is_empty():
 		return
-	var shadow := MeshInstance3D.new()
-	shadow.name = "BodyShadow"
-	shadow.mesh = body.mesh
-	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	# A car with a solid sun shadow needs no copy: _add_solid_sun_shadow() turned
+	# its shadow casting off, which made it a second, visible body (18,000
+	# triangles more for every traffic Vanta).
+	if not _has_solid_sun_shadow():
+		var shadow := MeshInstance3D.new()
+		shadow.name = "BodyShadow"
+		shadow.mesh = body.mesh
+		shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		body.add_child(shadow)
 	body.mesh = entry["mesh"]
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	body.add_child(shadow)
 	details.get_parent().remove_child(details)
 	details.free()
 	if mirrors:
@@ -1144,6 +1148,10 @@ static func _bike_shadow_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+func _has_solid_sun_shadow() -> bool:
+	return _model_id.trim_prefix("tr_") in WIDE_SHADE
+
+
 ## Vanta's own sun shadow was full of gaps and thin streaks (curved-in sides,
 ## the rear wing on two posts). Its body casts none; an invisible solid block
 ## the size of the body casts a filled one instead. The wheels still cast theirs.
@@ -1171,7 +1179,7 @@ func _add_shadow() -> void:
 	# not a halo round the car
 	mesh.size = Vector2(width + 0.12, length + 0.25)
 	q.material_override = shared_material("Shadow")
-	if _model_id.trim_prefix("tr_") in WIDE_SHADE:
+	if _has_solid_sun_shadow():
 		# Tucked-in lower sides: the sun shadow falls under the car, so it
 		# looked to float beside the others. A car-shaped soft shade that
 		# reaches just past the sills, as theirs does.
