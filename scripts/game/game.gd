@@ -1081,10 +1081,21 @@ func _warm_up() -> void:
 	if not await _warm_all(0.7, 0.92):
 		return
 	_clear_warm_up()
-	# The menu as the player will see it, without the warm-up lights.
+	# The menu as the player will see it, without the warm-up lights. First with
+	# the headlights: sun plus spot light is also what the player's brake lamp
+	# makes (without this the first braking by day froze for 450 ms). Then
+	# without any spot light, as in daylight.
+	player_view.set_headlights(true)
 	_warm = ShaderWarmUp.new(self)
-	if not await _warm_all(0.92, 0.97):
+	if not await _warm_all(0.92, 0.95):
 		return
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		_lamps_warm_up("SpotLight3D")
+		_warm.rewind()
+		if not await _warm_all(0.95, 0.97):
+			return
+		_lamps_back()
+	player_view.set_headlights(_lights_on)
 	_warm.restore()
 	_apply_quality()
 	for i in 2:

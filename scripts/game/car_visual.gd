@@ -58,12 +58,11 @@ var _rim: StandardMaterial3D
 var _model_id := ""
 var _textured := false   # a converted, textured model (tools/blender/import_mint.py)
 var _lights: Array[SpotLight3D] = []
-## Player car: its headlights always exist and are only
-## dimmed to zero when off. On OpenGL (Android) a light that appears for the
-## first time makes every surface it touches build a new shader version - a
-## 70-140 ms freeze when the first tunnel switched the headlights on. With
-## the lights always present (dark in daylight) those shaders are built at
-## start, and switching on only changes brightness.
+## Player car: its headlights always exist, fade on and off, and are hidden
+## while fully dark: the renderer works through a light in every pixel it could
+## reach even at zero brightness. On OpenGL (Android) a surface lit by a spot
+## light uses another shader version; both versions are built behind the loading
+## screen (game._warm_up), so switching does not freeze the first tunnel.
 var persistent_lights := false
 var _head_k := 0.0       ## headlight brightness 0..1, glides
 var _head_target := 0.0
@@ -802,7 +801,7 @@ func set_headlights(on: bool) -> void:
 
 func _apply_headlights() -> void:
 	for l in _lights:
-		l.visible = persistent_lights or _head_k > 0.0
+		l.visible = _head_k > 0.0 or _head_target > 0.0   # on from the first moment of the fade to its last
 		l.light_energy = float(l.get_meta("energy", 1.0)) * _head_k
 	if _textured:
 		_paint.set_shader_parameter("head_glow", 0.1 + 3.9 * _head_k)
