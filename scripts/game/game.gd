@@ -129,6 +129,7 @@ var _built := false              ## everything below exists; until then the game
 var _warming := false            ## shaders are being built
 var _warm: ShaderWarmUp
 var _warm_temp: Array[Node] = [] ## objects that exist only for the warm-up
+var _warm_lamps: Array = []      ## lamps switched off for a moment during the warm-up
 var _warm_was_wet := false
 var _shots: Array[float] = []
 var _frame_times: PackedFloat32Array = []
@@ -1059,12 +1060,30 @@ func _warm_up() -> void:
 		hud.popup(glyphs, glyphs, Color.WHITE, big)
 		temp.append(hud._popup_root.get_child(-1))
 		await get_tree().process_frame
-	if not await _warm_all(0.4, 0.9):
+	# Automatic quality can switch the sun shadows off in the middle of a run
+	# (_watch_performance). On OpenGL the sun then goes through other versions
+	# of nearly every shader: 36-56 of them were built in that one frame, a
+	# freeze of 2.3 s on a Galaxy S10, which also spoiled the frame rate the
+	# decision is judged by. So everything is shown without sun shadows too, in
+	# the light it can meet then: every kind of lamp, headlights only, sun only.
+	# Vulkan/Metal (iPhone) builds its versions another way: no extra rounds there.
+	if world.sun.shadow_enabled and RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		world.sun.shadow_enabled = false
+		for i in 3:
+			if i > 0:
+				_lamps_warm_up(["", "OmniLight3D", "SpotLight3D"][i])
+				_warm.rewind()
+			if not await _warm_all(0.4 + 0.1 * i, 0.5 + 0.1 * i):
+				return
+		_lamps_back()
+		world.sun.shadow_enabled = true
+		_warm.rewind()
+	if not await _warm_all(0.7, 0.92):
 		return
 	_clear_warm_up()
 	# The menu as the player will see it, without the warm-up lights.
 	_warm = ShaderWarmUp.new(self)
-	if not await _warm_all(0.9, 0.97):
+	if not await _warm_all(0.92, 0.97):
 		return
 	_warm.restore()
 	_apply_quality()
@@ -1092,10 +1111,27 @@ func _warm_all(p0: float, p1: float) -> bool:
 	return true
 
 
+## Switches all lamps of one kind off (warm-up lights, headlights, tunnel and
+## police lamps); _lamps_back() puts exactly those back on.
+func _lamps_warm_up(kind: String) -> void:
+	for l in find_children("*", kind, true, false):
+		if (l as Light3D).visible:
+			(l as Light3D).visible = false
+			_warm_lamps.append(l)
+
+
+func _lamps_back() -> void:
+	for l in _warm_lamps:
+		if is_instance_valid(l):
+			l.visible = true
+	_warm_lamps.clear()
+
+
 ## Removes the temporary objects and puts everything back as it was.
 func _clear_warm_up() -> void:
 	if _warm:
 		_warm.restore()
+	_lamps_back()
 	for n in _warm_temp:
 		if is_instance_valid(n):
 			n.queue_free()

@@ -62,12 +62,40 @@ func test_stopping_early_restores_everything() -> void:
 	root.free()
 
 
-func test_new_materials_come_one_per_frame() -> void:
+func test_new_materials_come_one_per_frame_until_frames_are_quick() -> void:
 	var root := _scene()
 	var w := ShaderWarmUp.new(root)
 	t.check(w._fresh == 2, "two kinds of object: shaded and unshaded, whatever the mesh or colour (%d)" % w._fresh)
-	for i in w._fresh:
-		w.step(1.0)
-		t.check(w.done == i + 1, "one per frame while something is new")
+	w._fresh = 12   # pretend: twelve that need something new
+	w.step(0.0)
+	t.check(w.done == 1, "starts with one")
+	w.step(16.0)
+	w.step(90.0)
+	var before := w.done
+	w.step(400.0)
+	t.check(w.done == before + 1, "after a long frame: one")
+	w.step(16.0)
+	before = w.done
+	w.step(16.0)
+	t.check(w.done == before + 4, "quick frames, nothing to build: four at a time (%d)" % (w.done - before))
 	w.restore()
+	root.free()
+
+
+func test_rewind_shows_everything_again() -> void:
+	var root := _scene()
+	var before := _layers(root)
+	var w := ShaderWarmUp.new(root)
+	for round in 3:
+		var seen := {}
+		while not w.finished():
+			w.step(16.0)
+			for m in root.get_children():
+				if m.layers != 0:
+					seen[m] = true
+		t.check(seen.size() == 40, "round %d shows all" % round)
+		w.rewind()
+		t.check(_layers(root).all(func(l): return l == 0), "hidden again after a round")
+	w.restore()
+	t.check(_layers(root) == before, "layers restored after several rounds")
 	root.free()

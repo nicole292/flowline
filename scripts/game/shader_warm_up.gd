@@ -13,12 +13,15 @@ extends RefCounted
 const GROUP := 24          ## objects per frame that should need nothing new
 const SMALL_GROUP := 6     ## ...after a frame that turned out long anyway
 const LONG_MS := 250.0     ## (high: slow phones need long for every frame)
+const QUICK_MAX := 4       ## new things per frame while they turn out to be built already
 
 var total := 0
 var done := 0
 var _layers := {}        ## GeometryInstance3D -> its own render layers
 var _steps: Array[Array] = []   ## objects that look alike to the renderer go together
 var _shown: Array = []
+var _count := 1          ## new things per frame at the moment
+var _best_ms := 1.0e9    ## the shortest frame so far: one that built nothing
 var _fresh := 0          ## this many first steps bring something new: one per frame
 
 
@@ -130,7 +133,13 @@ func finished() -> bool:
 ## the frame before took.
 func step(last_ms: float) -> void:
 	_hide_shown()
-	var count := 1
+	# On every launch but the first the shaders come ready-made from the phone's
+	# storage: then a few at a time. A frame clearly longer than the shortest one
+	# built something: back to one.
+	if last_ms > 0.0:
+		_best_ms = minf(_best_ms, last_ms)
+		_count = mini(_count * 2, QUICK_MAX) if last_ms < _best_ms * 1.5 + 4.0 else 1
+	var count := mini(_count, _fresh - done)
 	if done >= _fresh:
 		count = SMALL_GROUP if last_ms > LONG_MS else GROUP
 	for i in count:
@@ -141,6 +150,13 @@ func step(last_ms: float) -> void:
 				g.layers = _layers[g]
 				_shown.append(g)
 		done += 1
+
+
+## Starts over with the same objects, for another light or shadow setting.
+func rewind() -> void:
+	_hide_shown()
+	done = 0
+	_count = 1
 
 
 func _hide_shown() -> void:
