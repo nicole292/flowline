@@ -63,7 +63,7 @@ A2 should come before any change to automatic quality, because the freeze falsif
 ### Stage B: savings that should not be visible
 | | Change | Expected benefit | Risk |
 |---|---|---|---|
-| B1 | Roadside shadows only near the car | 38,000 fewer triangles (about 14%); time on S10 unknown | Low |
+| B1 | **Measured, not adopted**: roadside shadows only near the car | 21,000 fewer triangles, invisible, but at most 0.003 ms of 0.8 ms on PC: [results](results/ROADSIDE_SHADOWS_2026-12-24.md). Worth one comparison on the S10 | Low |
 | B2 | **Done** (`6c1f1af`): Vanta traffic body drawn twice | 18,038 fewer triangles per Vanta near, about 13,000 far: [results](results/VANTA_2026-12-24.md). Phone effect unknown | Low |
 | B6 | **Done** (`a31349a`): traffic Vanta gets lighter with distance | 12,679 fewer triangles per Vanta at 45 m: [results](results/VANTA_LOD_2026-12-24.md). Phone effect unknown | Low |
 | B3 | Skip room interiors by day | About 1% on PC, possibly more on a phone | Low |
