@@ -1,6 +1,6 @@
 # FLOWLINE optimization roadmap (updated 2026-12-24)
 
-**Status: proposal for review. Nothing here is implemented.** `main`, the live game and all car models are unchanged.
+**Status: stage A (fixes 1 and 2) is implemented on `vehicle-upgrade` and tested on PC and emulator, not yet on a phone: [results](results/A1_A2_STARTUP_2026-12-24.md). Stages B and C are proposals.** `main`, the live game and all car models are unchanged.
 
 Evidence: [performance baseline](results/S10_BASELINE_2026-12-23.md), [battery baseline](results/S10_BATTERY30_2026-12-24.md), and the PC experiment below.
 
@@ -52,7 +52,7 @@ The posts and poles are two objects of 770 m each. Both are drawn again for each
 
 ## Proposed order
 
-### Stage A: correctness (approved earlier, on hold for this review)
+### Stage A: correctness (implemented 2026-12-24, awaiting review and a phone test)
 | | Change | Heat benefit | Risk | Look |
 |---|---|---|---|---|
 | A1 | Fix 1: shader warm-up spread over frames, visible loading screen | None directly | Low-medium | Same |
@@ -66,6 +66,7 @@ A2 should come before any change to automatic quality, because the freeze falsif
 | B1 | Roadside shadows only near the car | 38,000 fewer triangles (about 14%); time on S10 unknown | Low |
 | B2 | Vanta traffic body drawn twice | Up to about 18,000 triangles per Vanta in view (46,500 drawn at runtime, 28,400 in the model file); found in the code, reproduce on the phone first | Low |
 | B3 | Skip room interiors by day | About 1% on PC, possibly more on a phone | Low |
+| B5 | Headlight spot lights off by day (they are on at zero brightness) | Unknown; found during A2 | Low-medium: check for freezes at dusk and tunnels |
 | B4 | Cheaper glow with the same look (fewer blur steps) | Part of the 10%; must be tried | Low-medium, compare pictures |
 
 ### Stage C: use the GPU less when it is overloaded
@@ -86,6 +87,8 @@ Short runs only: 40 s each, no frame cap, fixed quality, cooled between groups, 
 1. Reproduce the Vanta double drawing.
 2. Switch single items: B1, B3, glow, one mirror. 3 repeats each. This needs a test build with switches, not a game change.
 3. After stages A to C: repeat the same unplugged 30 FPS run. Compare mAh per hour, time until the GPU is slowed and time until the heat warning.
+
+Reviewer notes adopted: 23 ms is a provisional target (frequency scaling is not exactly linear); the 27 ms estimate and the 60/40 pixel split are hypotheses; percentage savings are never added together.
 
 The baseline detects about 5% in short runs, so savings of 1-2% must be judged together.
 

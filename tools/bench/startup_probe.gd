@@ -1,6 +1,6 @@
 extends Node
 ## Measuring probe for start-up and shadow switching. NOT part of the game: it is
-## added as an autoload to a temporary copy only (see STARTUP_TESTING.md).
+## added as an autoload to a temporary copy only (see startup_check.sh).
 ## It prints one PROBE line for every long frame and for every frame in which the
 ## engine built new shader versions (OpenGL: read from the engine's own shader
 ## cache, which is rewritten each time a version is built).
