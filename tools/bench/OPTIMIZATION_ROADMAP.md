@@ -64,7 +64,8 @@ A2 should come before any change to automatic quality, because the freeze falsif
 | | Change | Expected benefit | Risk |
 |---|---|---|---|
 | B1 | Roadside shadows only near the car | 38,000 fewer triangles (about 14%); time on S10 unknown | Low |
-| B2 | Vanta traffic body drawn twice | Up to about 18,000 triangles per Vanta in view (46,500 drawn at runtime, 28,400 in the model file); found in the code, reproduce on the phone first | Low |
+| B2 | **Done** (`6c1f1af`): Vanta traffic body drawn twice | 18,038 fewer triangles per Vanta near, about 13,000 far: [results](results/VANTA_2026-12-24.md). Phone effect unknown | Low |
+| B6 | Traffic Vanta stays detailed far away (3 times a Vortex at 45 m) | Up to about 14,000 triangles per Vanta; found during B2 | Low-medium: compare pictures |
 | B3 | Skip room interiors by day | About 1% on PC, possibly more on a phone | Low |
 | B5 | Headlight spot lights off by day (they are on at zero brightness) | Unknown; found during A2 | Low-medium: check for freezes at dusk and tunnels |
 | B4 | Cheaper glow with the same look (fewer blur steps) | Part of the 10%; must be tried | Low-medium, compare pictures |
