@@ -164,19 +164,28 @@ void fragment() {
 	vec2 wsz = (w1 - w0);
 	vec2 wp = (f - w0) / wsz;                    // 0..1 inside the window
 	vec3 rr = vec3(dot(rd, tdir) / (bay * wsz.x), rd.y / (floor_h * wsz.y), dot(rd, -nrm_l) / room_d);
-	float depth;
-	vec3 inside = room(wp, rr, rnd, depth);
-	// blinds: down to a random height in some windows
-	float blind = step(0.55, hash(cell * 1.3 + seed)) * hash(cell * 2.1 + seed) * 0.85;
-	float blind_on = step(1.0 - blind, wp.y);
-	inside = mix(inside, vec3(0.75, 0.72, 0.66) * (0.9 + 0.1 * step(0.5, fract(wp.y * 30.0))), blind_on);
+	// Rooms are only worked out where their glass is (> 0: the windows fade out
+	// under the parapet); everywhere else they would be multiplied by zero.
+	vec3 inside = vec3(0.0);
+	float blind_on = 0.0;
+	if (in_win > 0.0) {
+		float depth;
+		inside = room(wp, rr, rnd, depth);
+		// blinds: down to a random height in some windows
+		float blind = step(0.55, hash(cell * 1.3 + seed)) * hash(cell * 2.1 + seed) * 0.85;
+		blind_on = step(1.0 - blind, wp.y);
+		inside = mix(inside, vec3(0.75, 0.72, 0.66) * (0.9 + 0.1 * step(0.5, fract(wp.y * 30.0))), blind_on);
+	}
 
 	// Lobby: a tall glazed ground floor with its own deep room.
 	vec2 lf = vec2(fract(across / 4.0), up / lobby_h);
 	vec3 lr = vec3(dot(rd, tdir) / 4.0, rd.y / lobby_h, dot(rd, -nrm_l) / 8.0);
-	float ld;
-	vec3 lobby_in = room(lf, lr, hash(vec2(floor(across / 4.0), seed)), ld) * 1.1;
 	float lobby_glass = lobby * step(0.06, lf.x) * step(lf.x, 0.94) * step(0.04, lf.y) * step(lf.y, 0.82);
+	vec3 lobby_in = vec3(0.0);
+	if (lobby_glass > 0.0) {
+		float ld;
+		lobby_in = room(lf, lr, hash(vec2(floor(across / 4.0), seed)), ld) * 1.1;
+	}
 
 	float is_glass = max(in_win, lobby_glass);
 	vec3 view_in = mix(inside, lobby_in, lobby_glass);
