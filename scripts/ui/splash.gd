@@ -13,10 +13,12 @@ const MEDIUM := preload("res://assets/fonts/BarlowSemiCondensed-Medium.ttf")
 const ORANGE := Color(1.0, 0.5, 0.125)
 const MIN_TIME := 2.6      ## seconds the bar takes at the least
 const FADE := 0.55
-## Never wait longer than this for loading to report in: if a step stalls or
-## fails on some phone, the game still opens (playtest: a fresh iPhone
-## install stayed on this screen).
+## Never wait longer than this for the next loading step to report in: if one
+## stalls or fails on some phone, the game still opens (playtest: a fresh iPhone
+## install stayed on this screen). A long frame counts as MAX_STEP at most: the
+## phone was busy building shaders then, not stuck.
 const MAX_WAIT := 7.0
+const MAX_STEP := 0.25
 const TIPS := [
 	"Pass close to traffic to score double.",
 	"In Two-Way, the oncoming lanes score double.",
@@ -34,6 +36,8 @@ var _t := 0.0
 var _shown := 0.0     ## the bar as drawn, 0..1
 var _target := 0.15   ## how far loading really is
 var _leaving := false
+var _quiet := 0.0     ## seconds since loading last moved on
+var _timed_out := false
 
 
 func _ready() -> void:
@@ -114,13 +118,17 @@ func _label(text: String, f: Font, size: int, col: Color) -> Label:
 
 ## Loading has reached `p` (0..1); 1.0 lets the screen leave once the bar is full.
 func progress(p: float) -> void:
+	if p > _target:
+		_quiet = 0.0
 	_target = maxf(_target, p)
 
 
 func _process(dt: float) -> void:
 	_t += dt
-	if _t > MAX_WAIT:
+	_quiet += minf(dt, MAX_STEP)
+	if _quiet > MAX_WAIT and _target < 1.0:
 		_target = 1.0
+		_timed_out = true
 	# Slow drift closer, easing out: the car seems to roll toward you.
 	var z := 1.0 + 0.055 * (1.0 - pow(1.0 - minf(_t / 6.0, 1.0), 2.0))
 	_picture.scale = Vector2(z, z)
@@ -133,7 +141,7 @@ func _process(dt: float) -> void:
 	if _shown >= 1.0 and not _leaving:
 		_leaving = true
 		print("[startup] %6d ms  loading screen leaving%s" % [Time.get_ticks_msec(),
-				" (timed out waiting for loading)" if _t > MAX_WAIT else ""])
+				" (timed out waiting for loading)" if _timed_out else ""])
 		var tw := create_tween()
 		tw.tween_interval(0.25)
 		tw.tween_property(_root, "modulate:a", 0.0, FADE)

@@ -124,6 +124,12 @@ var _wrecks: Array[Dictionary] = []      # cars knocked aside, animated, no coll
 # dev harness
 var _args := {}
 var _splash: Splash   ## the opening loading screen (normal launches; harness runs skip it unless --splash)
+## Start-up runs over many frames behind the loading screen.
+var _built := false              ## everything below exists; until then the game does not run or save
+var _warming := false            ## shaders are being built
+var _warm: ShaderWarmUp
+var _warm_temp: Array[Node] = [] ## objects that exist only for the warm-up
+var _warm_was_wet := false
 var _shots: Array[float] = []
 var _frame_times: PackedFloat32Array = []
 var _gpu_ms: PackedFloat32Array = []   ## --uncapped: the renderer's GPU and CPU time per frame
@@ -197,6 +203,9 @@ func _ready() -> void:
 			for s in str(_args["splash-shots"]).split(","):
 				get_tree().create_timer(float(s)).timeout.connect(
 						_screenshot.bind("%s_splash_%04.1f.png" % [_args.get("shot-prefix", "user://shot"), float(s)]))
+	set_process(false)
+	set_process_input(false)
+	set_process_unhandled_input(false)
 	_setup_input()
 	# No software frame cap anywhere: V-Sync paces frames to the screen.
 	# (Android used to be capped at 60 by a timer; on 90/120 Hz phones that
@@ -253,6 +262,11 @@ func _ready() -> void:
 		if not save.owned_cars.has(_args["car"]):
 			save.owned_cars.append(_args["car"])
 		save.selected_car = _args["car"]
+	# From here on it is slow: let the loading screen appear first, with a bar
+	# that moves, and draw no half-built road behind it.
+	get_viewport().disable_3d = true
+	await _load_step(0.05)
+	await _load_step(0.05)
 	world = HighwayWorld.new()
 	if _args.has("district"):   # harness: city | country everywhere (A/B screenshots)
 		HighwayWorld.district_override = 1 if _args["district"] == "city" else 0
@@ -262,6 +276,7 @@ func _ready() -> void:
 	_stage("building the world")
 	world.build()
 	_stage("world built")
+	await _load_step(0.15)
 	camera = ChaseCamera.new()
 	add_child(camera)
 	camera.current = true
@@ -306,7 +321,8 @@ func _ready() -> void:
 	if _args.has("wreck-at"):
 		sim.crash_first = float(_args["wreck-at"])
 	_stage("car shown, preparing traffic")
-	_prewarm_pools()
+	await _load_step(0.2)
+	await _prewarm_pools()
 	_stage("traffic ready")
 
 	audio = AudioDirector.new()
@@ -362,6 +378,7 @@ func _ready() -> void:
 		set_paused(false)
 		_finish_run("RUN ENDED"))
 	_stage("audio and HUD ready")
+	await _load_step(0.33)
 	menu = MenuUI.new()
 	menu.skip_daily = _args.has("no-daily")
 	layer.add_child(menu)
@@ -374,10 +391,11 @@ func _ready() -> void:
 
 	_reset_player()
 	_enter_menu()
+	_built = true
+	set_process(true)
+	set_process_input(true)
+	set_process_unhandled_input(true)
 	_stage("menu ready")
-	if _splash:
-		_splash.progress(0.45)
-	_warm_up.call_deferred()
 	if _args.has("screen"):
 		menu._g_tab = _args.get("tab", menu._g_tab)  # harness: upgrade | paint | rims | plate
 		menu.show_screen(_args["screen"])
@@ -392,8 +410,19 @@ func _ready() -> void:
 			menu._g_tab = "paint"
 			menu._pending_finish = int(_args["finish"])
 			menu._refresh_garage()
+	_menu_camera(0.0)
+	await _load_step(0.35)
+	await _warm_up()
 	if _args.has("play") or _args.has("autopilot"):
-		start_run.call_deferred(_args.get("mode", save.last_mode), _args.get("env", "day"))
+		start_run(_args.get("mode", save.last_mode), _args.get("env", "day"))
+
+
+## One part of loading is done: draw a frame, so the bar moves and the phone
+## sees a game that answers. Test drives without the screen load in one go.
+func _load_step(p: float) -> void:
+	if is_instance_valid(_splash):
+		_splash.progress(p)
+		await get_tree().process_frame
 
 
 func _parse_args() -> void:
@@ -635,6 +664,7 @@ func _set_env(e: String) -> void:
 func start_run(m := "endless", e := "day") -> void:
 	if state == State.PLAYING:
 		return
+	_end_warm_up()
 	mode = m if SaveData.MODES.has(m) else "endless"
 	get_tree().paused = false
 	Engine.time_scale = 1.0
@@ -761,6 +791,10 @@ func set_paused(on: bool) -> void:
 
 
 func _notification(what: int) -> void:
+	# Still loading: there is nothing to pause or save yet, and the menu and the
+	# sound may not exist (Back would call into nothing).
+	if not _built:
+		return
 	# Phones: pause when the app is backgrounded or interrupted.
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		if state == State.PLAYING and not _args.has("no-autopause"):
@@ -899,13 +933,21 @@ func _prewarm_pools() -> void:
 			add_child(v)
 			v.setup(CarCatalog.TRAFFIC[i]["id"], Color.WHITE, true)
 			_release_view(i, v)
+		await _load_step(0.2 + 0.12 * (i + 1) / CarCatalog.TRAFFIC.size())
 
 
 ## Every material is compiled the first time it is drawn, and in a phone
 ## browser that stalls the game for a moment: the first camera switch,
 ## crash, crash site or new traffic model would hitch. So draw them all once
-## at start-up, below the road surface where nobody can see them.
+## at start-up, below the road surface where nobody can see them, a few per
+## frame behind the loading screen (ShaderWarmUp). If a run starts before it is
+## finished (loading screen timed out), _end_warm_up() stops it cleanly and the
+## rest is built when first seen.
 func _warm_up() -> void:
+	if _warming:
+		return
+	_warming = true
+	Engine.max_fps = 0   # the menu's 30 fps cap would only make loading longer
 	_stage("warm-up started")
 	var cam := camera.global_transform
 	var fwd := -cam.basis.z
@@ -916,7 +958,7 @@ func _warm_up() -> void:
 		for v: CarVisual in _pools[ti]:
 			v.position = hide_at
 			v.visible = true
-	var temp: Array[Node3D] = []
+	var temp := _warm_temp
 	for id in WRECK_MODELS.values() + ["t_police"]:   # wrecks and the patrol car at crash sites
 		var w := CarVisual.new()
 		add_child(w)
@@ -971,7 +1013,7 @@ func _warm_up() -> void:
 	add_child(smi)
 	smi.position = cam.origin + fwd.normalized() * 14.0 + Vector3(0, -5.0 - cam.origin.y, 0)
 	temp.append(smi)
-	var was_wet := CarVisual._wet_on
+	_warm_was_wet = CarVisual._wet_on
 	CarVisual.set_wet(get_tree(), true)
 	player_view.set_brake(true)
 	player_view.set_headlights(true)
@@ -1004,29 +1046,83 @@ func _warm_up() -> void:
 	# (outline shader + every letter rasterised). Draw it now, invisibly,
 	# with every character the popups use, in both sizes.
 	var glyphs := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 +-%·!,."
+	# First an empty scene (sky, glow, picture finish), then the objects.
+	# The loading screen covers them, so a small 3D picture is enough.
+	_warm = ShaderWarmUp.new(self)
+	get_viewport().scaling_3d_scale = 0.25
+	get_viewport().disable_3d = false
+	await get_tree().process_frame
 	hud._popup_root.modulate.a = 0.004
-	var warm: Array[Node] = []
 	for big in [true, false]:
+		if not _warming:
+			return
 		hud.popup(glyphs, glyphs, Color.WHITE, big)
-		warm.append(hud._popup_root.get_child(-1))
+		temp.append(hud._popup_root.get_child(-1))
 		await get_tree().process_frame
+	if not await _warm_all(0.4, 0.9):
+		return
+	_clear_warm_up()
+	# The menu as the player will see it, without the warm-up lights.
+	_warm = ShaderWarmUp.new(self)
+	if not await _warm_all(0.9, 0.97):
+		return
+	_warm.restore()
+	_apply_quality()
 	for i in 2:
 		await get_tree().process_frame
-	for c in warm:
-		if is_instance_valid(c):
-			c.queue_free()
+		if not _warming:
+			return
+	_end_warm_up()
+
+
+## Shows everything in _warm to the renderer, a few objects per frame, moving
+## the loading bar from p0 to p1. False if the warm-up was stopped meanwhile.
+func _warm_all(p0: float, p1: float) -> bool:
+	var ms := 0.0
+	_stage("warming %d objects, %d with something new" % [_warm.total, _warm._fresh])
+	while not _warm.finished():
+		var t0 := Time.get_ticks_usec()
+		_warm.step(ms)
+		if is_instance_valid(_splash):
+			_splash.progress(lerpf(p0, p1, float(_warm.done) / _warm.total))
+		await get_tree().process_frame
+		if not _warming:
+			return false
+		ms = (Time.get_ticks_usec() - t0) / 1000.0
+	return true
+
+
+## Removes the temporary objects and puts everything back as it was.
+func _clear_warm_up() -> void:
+	if _warm:
+		_warm.restore()
+	for n in _warm_temp:
+		if is_instance_valid(n):
+			n.queue_free()
+			if n is Node3D:
+				(n as Node3D).visible = false
+	_warm_temp.clear()
 	hud._popup_root.modulate.a = 1.0
 	player_view.set_brake(false)
 	player_view.set_headlights(_lights_on)
-	for ti in _pools:  # a run may have started meanwhile and taken some
+	for ti in _pools:
 		for v: CarVisual in _pools[ti]:
 			v.visible = false
-	CarVisual.set_wet(get_tree(), was_wet if state != State.PLAYING else (world.is_night))
-	for n in temp:
-		n.queue_free()
+	CarVisual.set_wet(get_tree(), _warm_was_wet)
 	cockpit.position = Vector3.ZERO
 	cockpit.visible = _cockpit_on
 	crash_fx.stop()
+
+
+## Ends the warm-up, finished or not. Safe to call at any time.
+func _end_warm_up() -> void:
+	if not _warming:
+		return
+	_warming = false
+	_clear_warm_up()
+	_warm = null
+	get_viewport().disable_3d = false
+	_apply_quality()   # full resolution again
 	_stage("warm-up done")
 	StartupLog.active = false
 	if is_instance_valid(_splash):
@@ -1138,7 +1234,7 @@ func _drive_cap() -> int:
 ## harness are never capped. Rechecked twice a second.
 func _update_frame_cap(dt: float) -> void:
 	_cap_t -= dt
-	if _cap_t > 0.0 or _args.has("uncapped") or not (_phone_ui or _args.has("cap")):
+	if _cap_t > 0.0 or _warming or _args.has("uncapped") or not (_phone_ui or _args.has("cap")):
 		return
 	_cap_t = 0.5
 	# Pause and the results screen barely change: 15 fps there.
@@ -1187,7 +1283,8 @@ func _process(dt: float) -> void:
 	CarVisual.view_z_set = true
 	match state:
 		State.MENU:
-			_menu_camera(dt)
+			if not _warming:   # the hidden warm-up objects must stay in view
+				_menu_camera(dt)
 		State.PLAYING:
 			_drive(dt)
 			_watch_performance(_run_dt)

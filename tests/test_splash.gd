@@ -31,3 +31,18 @@ func test_splash_leaves_after_loading() -> void:
 		sp._process(1.0 / 30.0)
 	t.check(sp._leaving, "with loading done the splash leaves after its minimum time")
 	sp.free()
+
+
+func test_splash_waits_while_loading_moves_on() -> void:
+	var sp := Splash.new()
+	(Engine.get_main_loop() as SceneTree).root.add_child(sp)
+	for i in 40:   # 40 slow frames of 0.5 s, loading moving on in each
+		sp.progress(0.1 + 0.02 * i)
+		sp._process(0.5)
+	t.check(not sp._leaving, "20 s of loading that moves on keep the splash up")
+	sp._process(15.0)
+	t.check(not sp._leaving, "one very long frame is shader building, not a stall")
+	for i in int((Splash.MAX_WAIT + 3.0) * 30.0):
+		sp._process(1.0 / 30.0)
+	t.check(sp._leaving, "when loading stops moving, the splash still leaves")
+	sp.free()
