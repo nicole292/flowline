@@ -3,7 +3,7 @@
 #   bash tools/bench/traffic_check.sh REF [--tp-time] [--tp-out=C:/folder/prefix]
 # Other probe:       PROBE=shadow bash tools/bench/traffic_check.sh REF --play --autopilot --seed=5 --sp-time   (or --sp-look)
 # iPhone-type renderer: METHOD=mobile bash ...
-# Runs a temporary copy of commit REF with its own save folder. Options: traffic_probe.gd, shadow_probe.gd.
+# Runs a temporary copy of commit REF with its own save folder. Options: traffic_probe.gd, shadow_probe.gd, headlight_probe.gd.
 set -e
 cd "$(dirname "$0")/../.."
 REF=$(git rev-parse --short "$1"); shift
@@ -21,5 +21,5 @@ export __GL_SHADER_DISK_CACHE_PATH="$D/driver_cache"
 mkdir -p "$D/driver_cache"
 R=(--rendering-method gl_compatibility --rendering-driver opengl3); [ "${METHOD:-}" = mobile ] && R=(--rendering-method mobile)
 timeout 110 "$G" --path "$D" "${R[@]}" --resolution 1520x720 -- --phone --no-daily --uncapped "$@" > "$D/run.log" 2>&1 || echo "GAME EXIT CODE $?"
-grep -E "^(PARTS|COST|CASTER|LOOK|TIME|PAIR)|ERROR" "$D/run.log" | grep -v "(loading)" || true
+grep -E "^(PARTS|COST|CASTER|LOOK|LIGHTS|FADE|TIME|PAIR)|ERROR" "$D/run.log" | grep -v "(loading)" || true
 echo "full log: $D/run.log"

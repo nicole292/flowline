@@ -25,6 +25,7 @@ var built_after := 0
 var sizes := {}
 var events: Array = []
 var peak := 0.0
+var heads := -1
 
 
 func _enter_tree() -> void:
@@ -134,6 +135,11 @@ func _frame() -> void:
 	if ready_ms > 0 and a.has("sp-shot") and now / 1000 - ready_ms > 2000:
 		_shot(a["sp-shot"])
 		a.erase("sp-shot")
+	if ready_ms > 0 and is_instance_valid(game):
+		var on: int = game.player_view._lights.filter(func(l): return l.visible).size()
+		if on != heads:
+			heads = on
+			print("PROBE %d headlight sources on at %d ms (tunnel %.2f), this frame %.1f ms" % [on, now / 1000, game.world.tunnel_t, ms])
 	if ms > LONG_MS or b[0] > 0:
 		print("PROBE frame %d at %d ms: %.1f ms, built %d %s%s" % [n, now / 1000, ms, b[0], b[1], " (loading)" if loading else ""])
 	peak = maxf(peak, Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0)
