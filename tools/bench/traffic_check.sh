@@ -3,7 +3,7 @@
 #   bash tools/bench/traffic_check.sh REF [--tp-time] [--tp-out=C:/folder/prefix]
 # Other probe:       PROBE=shadow bash tools/bench/traffic_check.sh REF --play --autopilot --seed=5 --sp-time   (or --sp-look)
 # iPhone-type renderer: METHOD=mobile bash ...
-# Runs a temporary copy of commit REF with its own save folder. Options: traffic_probe.gd, shadow_probe.gd, headlight_probe.gd.
+# Runs a temporary copy of commit REF with its own save folder. Options: traffic_probe.gd, shadow_probe.gd, headlight_probe.gd, room_probe.gd.
 set -e
 cd "$(dirname "$0")/../.."
 REF=$(git rev-parse --short "$1"); shift

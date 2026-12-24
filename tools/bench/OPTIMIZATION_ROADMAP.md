@@ -66,7 +66,7 @@ A2 should come before any change to automatic quality, because the freeze falsif
 | B1 | **Measured, not adopted**: roadside shadows only near the car | 21,000 fewer triangles, invisible, but at most 0.003 ms of 0.8 ms on PC: [results](results/ROADSIDE_SHADOWS_2026-12-24.md). Worth one comparison on the S10 | Low |
 | B2 | **Done** (`6c1f1af`): Vanta traffic body drawn twice | 18,038 fewer triangles per Vanta near, about 13,000 far: [results](results/VANTA_2026-12-24.md). Phone effect unknown | Low |
 | B6 | **Done** (`a31349a`): traffic Vanta gets lighter with distance | 12,679 fewer triangles per Vanta at 45 m: [results](results/VANTA_LOD_2026-12-24.md). Phone effect unknown | Low |
-| B3 | Skip room interiors by day | About 1% on PC, possibly more on a phone | Low |
+| B3 | **Done** (`68e21eb`): rooms worked out only behind their glass, not skipped by day (they are faintly visible) | About 1% less GPU time in the city on PC, nothing in the countryside: [results](results/ROOMS_2026-12-25.md). Phone effect unknown | Low |
 | B5 | **Done** (`a5c88ed`): headlight sources hidden while dark | 7-9% less GPU time by day on PC with OpenGL, 18-20% on the iPhone type: [results](results/HEADLIGHTS_2026-12-24.md). Phone effect unknown | Low-medium: loading about 0.2 s longer, first launch about 1 s |
 | B4 | Cheaper glow with the same look (fewer blur steps) | Part of the 10%; must be tried | Low-medium, compare pictures |
 
