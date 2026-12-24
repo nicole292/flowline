@@ -115,3 +115,61 @@ func test_shadow_casters_survive_reuse_and_hiding() -> void:
 	player.setup("vanta", Color.WHITE)
 	t.check(_count(player)["shadow"] == ["SolidShadow"], "the player's Vanta keeps its solid shadow")
 	player.free()
+
+
+## The traffic Vanta's distance levels are made by tools/traffic_lods.gd: near
+## it must stay exactly the merged car, far away it must get about as light as
+## the other cars.
+func test_vanta_distance_levels() -> void:
+	var levels: GDScript = load("res://tools/traffic_lods.gd")
+	var own: Dictionary = (load("res://tools/bake_merged_cars.gd") as GDScript).get_script_constant_map()["OWN_LEVELS"]
+	for id: String in own:
+		var baked: ArrayMesh = load(CarVisual.MERGED_DIR + id + ".res")
+		CarVisual._merged.erase(id)
+		CarVisual.rebuild_merged = true
+		var cv := _make(id, true)
+		CarVisual.rebuild_merged = false
+		var fresh: ArrayMesh = CarVisual._merged[id]["mesh"]
+		CarVisual._merged.erase(id)
+		cv.free()
+		t.check(baked.get_surface_count() == fresh.get_surface_count(), "%s: same surfaces" % id)
+		var far := 0
+		for s in baked.get_surface_count():
+			var what := "%s %s" % [id, baked.surface_get_name(s)]
+			t.check(baked.surface_get_arrays(s) == fresh.surface_get_arrays(s), "%s: full detail is untouched" % what)
+			var full := baked.surface_get_array_index_len(s)
+			var l: Dictionary = levels.existing_levels(baked, s)
+			var last_n := full
+			var last_e := 0.0
+			var far_n := full
+			for e: float in l:
+				var idx: PackedInt32Array = l[e]
+				t.check(e > last_e and idx.size() < last_n and idx.size() % 3 == 0, "%s: each level is coarser and lighter" % what)
+				t.check(Array(idx).max() < baked.surface_get_array_len(s), "%s: only existing points" % what)
+				last_n = idx.size()
+				last_e = e
+				if e < 0.04:   # under a pixel from about 45 m on
+					far_n = last_n
+			if full / 3 >= levels.SMALL:
+				t.check(l.size() >= 1, "%s: has its own levels, not the engine's (rebake with tools/bake_merged_cars.gd)" % what)
+				t.check(l.keys()[0] >= 0.015, "%s: full detail as long as 1.5 cm is a pixel or more" % what)
+			far += far_n / 3
+		t.check(far < 8000, "%s: light from about 45 m on (%d triangles)" % [id, far])
+
+
+## Seen from the front, a tail lamp's glow must stay behind the body at every
+## distance level: one slit between two panels shows as a red dot at night.
+func test_vanta_levels_hide_the_lamp_glow() -> void:
+	var levels: GDScript = load("res://tools/traffic_lods.gd")
+	var baked: ArrayMesh = load(CarVisual.MERGED_DIR + "tr_vanta.res")
+	var full := []
+	var lists := []
+	for s in baked.get_surface_count():
+		full.append(baked.surface_get_arrays(s)[Mesh.ARRAY_INDEX])
+		var l: Dictionary = levels.existing_levels(baked, s)
+		lists.append(l.values().back() if not l.is_empty() else full[s])
+	var baked_with: int = levels.opened(baked, full, lists, levels.glow_rays(baked)).size()
+	t.check(baked_with == 0, "no slit on the rays used for baking (%d points)" % baked_with)
+	# other rays than the baker's: near-grazing ones may pass, a gap may not
+	var other: int = levels.opened(baked, full, lists, levels.glow_rays(baked, 0.37)).size() / 3
+	t.check(other < 120, "hardly any slit on other rays (%d panels)" % other)

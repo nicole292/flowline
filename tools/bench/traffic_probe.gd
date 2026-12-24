@@ -5,6 +5,9 @@ extends Node
 ## are the difference to the same picture without the car, visible picture and
 ## shadow pass apart. PARTS lists every mesh that is drawn or casts a shadow.
 ##   --tp-out=PREFIX   save a picture of every car, distance and light
+##   --tp-cars=a,b  --tp-dist=8,20  --tp-yaw=0,50,180   only these (yaw: car turned, degrees)
+##   --tp-fov=DEG      camera angle (default: the menu's)
+##   --tp-env=day     only this light     --tp-full   full detail at every distance
 ##   --tp-time         also time 24 cars of each kind (use with --uncapped)
 
 const CARS := ["tr_vanta", "tr_vortex", "tr_solstice", "t_bus", "vanta"]
@@ -59,8 +62,13 @@ func _run() -> void:
 	cam.h_offset = 0.0
 	cam.global_position = Vector3(1.6, 2.2, 0)
 	cam.look_at(Vector3(0, 0.6, -14))
+	cam.fov = float(a.get("tp-fov", cam.fov))
 	CarVisual.view_z = 0.0
-	for id: String in CARS:
+	if a.has("tp-full"):
+		get_viewport().mesh_lod_threshold = 0.0
+	var far: Array = Array(str(a["tp-dist"]).split(",")).map(func(x): return float(x)) if a.has("tp-dist") else FAR
+	var yaws: Array = Array(str(a.get("tp-yaw", "0")).split(",")).map(func(x): return float(x))
+	for id: String in (str(a["tp-cars"]).split(",") if a.has("tp-cars") else CARS):
 		var c := _car(id)
 		var parts := []
 		for g: GeometryInstance3D in c.find_children("*", "GeometryInstance3D", true, false):
@@ -72,24 +80,27 @@ func _run() -> void:
 					parts.append("%s(%s, %d surfaces, %d tris)" % [g.name, ["visible, no shadow", "visible+shadow", "visible+shadow 2-sided", "shadow only"][g.cast_shadow],
 							g.mesh.get_surface_count(), tris])
 		print("PARTS %s nodes=%d: %s" % [id, c.find_children("*", "", true, false).size(), "; ".join(parts)])
-		for env in ["day", "night"]:
+		for env: String in str(a.get("tp-env", "day,night")).split(","):
 			game._set_env(env)
 			c.set_headlights(env == "night")
 			c.set_brake(env == "night")
-			for shadows in ([true, false] if env == "day" else [true]):
+			for shadows in ([true, false] if env == "day" and not a.has("tp-env") else [true]):
 				game.world.sun.shadow_enabled = shadows
-				for d: float in FAR:
+				for k in far.size() * yaws.size():
+					var d: float = far[k % far.size()]
+					var yaw: float = yaws[k / far.size()]
 					c.position = Vector3(0, 0, -d)
+					c.rotation.y = deg_to_rad(yaw)
 					c.visible = false
 					await _frames(3)
 					var before := _info()
 					c.visible = true
 					await _frames(3)
 					var now := _info()
-					print("COST %s %s shadows=%s %dm visible: %d draws %d tris, shadow pass: %d draws %d tris" % [id, env, shadows, d,
+					print("COST %s %s shadows=%s %dm%s visible: %d draws %d tris, shadow pass: %d draws %d tris" % [id, env, shadows, d, " yaw %d" % yaw if yaws.size() > 1 else "",
 							now[0] - before[0], now[1] - before[1], now[2] - before[2], now[3] - before[3]])
 					if a.has("tp-out"):
-						get_viewport().get_texture().get_image().save_png("%s_%s_%s%s_%d.png" % [a["tp-out"], id, env, "" if shadows else "_noshadow", d])
+						get_viewport().get_texture().get_image().save_png("%s_%s_%s%s_%d%s.png" % [a["tp-out"], id, env, "" if shadows else "_noshadow", d, "_y%d" % yaw if yaws.size() > 1 else ""])
 		c.free()
 	game._set_env("day")
 	game.world.sun.shadow_enabled = true
