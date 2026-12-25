@@ -1,6 +1,6 @@
 # FLOWLINE optimization roadmap (updated 2026-12-25)
 
-**Status: stage A (fixes 1 and 2) is implemented on `vehicle-upgrade` and tested on PC and emulator, not yet on a phone: [results](results/A1_A2_STARTUP_2026-12-24.md). Stages B and C are proposals.** `main`, the live game and all car models are unchanged.
+**Status: stage A (fixes 1 and 2) is implemented on `vehicle-upgrade` and tested on PC and emulator, not yet on a phone: [results](results/A1_A2_STARTUP_2026-12-24.md). Stage B is measured, and what was worth it is on the branch (PC only). Stage C is a proposal. Phone tests are on hold: [plan](MOBILE_VALIDATION_PLAN.md).** `main`, the live game and all car models are unchanged.
 
 Evidence: [performance baseline](results/S10_BASELINE_2026-12-23.md), [battery baseline](results/S10_BATTERY30_2026-12-24.md), and the PC experiment below.
 
@@ -17,7 +17,7 @@ At the default 30 FPS setting the S10's GPU is close to fully loaded in heavy tr
 | Resolution during the battery test, 1892x896 | about 35 ms | 34% |
 | Lowest automatic resolution, 1573x745 | about 27 ms | 15% |
 
-Even the lowest automatic resolution is not enough in heavy traffic. Resolution and real savings are both needed. Whether 23 ms also prevents the heat warning is unknown until a sustained test.
+Even the lowest automatic resolution is not enough in heavy traffic. Resolution and real savings are both needed. Whether 23 ms also prevents the heat warning is unknown, and no sustained test is planned.
 
 ## Where the GPU time goes
 **On the S10 (night, same road and traffic, no frame cap):** 38 ms at full resolution, 25 ms at half the pixels, 22 ms at a quarter. Roughly 60% depends on pixels, 40% (about 15 ms) does not: triangles, draw calls, shadows, CPU.
@@ -85,11 +85,16 @@ A2 should come before any change to automatic quality, because the freeze falsif
 ### Not worth doing now
 Lower texture filtering, smaller shadow maps, shorter view distance, simpler car paint: 0-3% on the PC, with a visible cost.
 
-## Next phone tests (need the owner's approval)
-Short runs only: 40 s each, no frame cap, fixed quality, cooled between groups, GPU speed checked, slowed runs marked.
-1. Reproduce the Vanta double drawing.
-2. Switch single items: B1, B3, glow, one mirror. 3 repeats each. This needs a test build with switches, not a game change.
-3. After stages A to C: repeat the same unplugged 30 FPS run. Compare mAh per hour, time until the GPU is slowed and time until the heat warning.
+## Phone tests: on hold
+**The earlier list (switch tests, and a repeat of the unplugged 30 FPS run) is withdrawn.** The S10 gave a heat warning in that run. It will not be reproduced, and no test may come near it. The [mobile validation plan](MOBILE_VALIDATION_PLAN.md) replaces the list: first everything that needs no phone, then at most a short check in ordinary use, with separate approval. Until then nothing is claimed about phone speed, battery or heat.
+
+Known limits of the evidence so far:
+- All savings are PC measurements, made one change at a time. Original and current version were never compared as a whole.
+- CPU time did not measurably improve with the road and building shaders, and the countryside gains nothing from them.
+- Not settled on the PC: the OpenGL mirror, dense traffic on the iPhone type, and one 45 ms frame in a normal launch.
+- On the iPhone type, identical shader copies differed by up to 16% in some runs. For the shader pair, [the comparison of whole builds](results/SHADERS_INTEGRATED_2026-12-25.md) replaces the older figures.
+- The scripts for the start-up series, the behaviour check and the pictures of separate builds are not in the repository yet.
+- The reviews rest on these reports, not on independent runs.
 
 Reviewer notes adopted: 23 ms is a provisional target (frequency scaling is not exactly linear); the 27 ms estimate and the 60/40 pixel split are hypotheses; percentage savings are never added together.
 
