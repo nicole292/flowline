@@ -5,7 +5,7 @@ extends Node
 ## switches between the variants in short blocks:
 ##   dark   sources on at zero brightness      off    sources hidden
 ##   x3     control: two more dark sets, to show that the timing can see such lights
-## Scenes: --play --autopilot [--view=cockpit], or the menu, or --screen=garage
+## Scenes: --play --autopilot [--cam=cockpit], or the menu, or --screen=garage
 ##   --hp-fade      instead compare pictures at a tunnel, at every step of the fade: the
 ##                  game's own state against all sources forced on (needs --play)
 ##   --hp-after=S   freeze after S seconds (default 8)     --hp-blocks=N

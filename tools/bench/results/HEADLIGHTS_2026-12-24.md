@@ -17,15 +17,16 @@ One frozen moment of a real scene, V-Sync off, sources shown and hidden in alter
 | Scene, day | Shown, dark | Hidden | Saved | Control: three sets |
 |---|---|---|---|---|
 | OpenGL, chase with traffic | 0.822 / 0.848 / 0.885 | 0.761 / 0.787 / 0.824 | **7%** | 0.947 |
-| OpenGL, cockpit | 0.824 / 0.849 / 0.889 | 0.761 / 0.786 / 0.830 | **8%** | 0.951 |
+| OpenGL, cockpit (corrected 2026-12-25) | 0.858 / 0.889 / 0.933 | 0.809 / 0.838 / 0.885 | **6%** | 0.987 |
 | OpenGL, garage | 0.728 / 0.739 / 0.775 | 0.665 / 0.674 / 0.712 | **9%** | 0.862 |
 | OpenGL, chase, 2280x1080 | 1.374 / 1.397 / 1.622 | 1.257 / 1.276 / 1.338 | **9%** | 1.595 |
 | iPhone type, chase with traffic | 0.903 / 0.908 / 0.913 | 0.731 / 0.735 / 0.742 | **19%** | 1.062 |
-| iPhone type, cockpit | 0.943 / 0.949 / 0.954 | 0.760 / 0.766 / 0.773 | **19%** | 1.115 |
+| iPhone type, cockpit (corrected 2026-12-25) | 1.375 / 1.429 / 1.437 | 1.116 / 1.141 / 1.153 | **19%** | 1.658 |
 | iPhone type, garage | 0.776 / 0.782 / 0.785 | 0.635 / 0.637 / 0.642 | **18%** | 0.916 |
 | iPhone type, chase, 2280x1080 | 1.733 / 1.770 / 1.784 | 1.378 / 1.409 / 1.419 | **20%** | 2.072 |
 
-- Hidden was faster in 20 of 20 blocks in every scene, and more dark lights cost more, so the effect is real. It grows with the number of pixels.
+- The cockpit rows first showed the outside view by mistake; they were measured again with 10 blocks: [correction](GLOW_2026-12-25.md#correction-to-earlier-reports).
+- Hidden was faster in every block of every scene, and more dark lights cost more, so the effect is real. It grows with the number of pixels.
 - CPU render time was about 2-4% lower on OpenGL in the median (1.353 -> 1.321 ms, chase). Draw calls are the same.
 - At night and in tunnels nothing is saved: the lights are needed there.
 
@@ -60,4 +61,4 @@ OpenGL with empty shader caches, like a first launch after installing:
 4. The emulator was not used for this change.
 5. Two test runs stopped without a result. The one that was caught again with extra logging had its window minimised; the game had paused itself correctly.
 
-Repeat: `PROBE=headlight bash tools/bench/traffic_check.sh a5c88ed --play --autopilot --seed=5 --env=day` (add `--view=cockpit`, or `--road-at=1500 --hp-after=3 --hp-fade` for the tunnel pictures; `METHOD=mobile` for the iPhone type), and `bash tools/bench/startup_check.sh a5c88ed --play --autopilot --phone --bench --env=day --seed=5 --road-at=1850 --sp-again=14 --sp-quit=28`
+Repeat: `PROBE=headlight bash tools/bench/traffic_check.sh a5c88ed --play --autopilot --seed=5 --env=day` (add `--cam=cockpit`, or `--road-at=1500 --hp-after=3 --hp-fade` for the tunnel pictures; `METHOD=mobile` for the iPhone type), and `bash tools/bench/startup_check.sh a5c88ed --play --autopilot --phone --bench --env=day --seed=5 --road-at=1850 --sp-again=14 --sp-quit=28`

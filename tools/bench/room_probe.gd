@@ -10,7 +10,7 @@ extends Node
 ## Identical copies of a shader can differ in speed for as long as the program runs,
 ## so the timing uses three copies of each version, in mixed order (PAIR lines).
 ## Always add --no-autopause (a window without focus would pause the game).
-## Scene: --play --autopilot --district=city|country [--view=cockpit], or --screen=garage
+## Scene: --play --autopilot --district=city|country [--cam=cockpit], or --screen=garage
 ##   --rp-look       compare pictures: many places, lights and cameras
 ##   --rp-after=S    freeze after S seconds (default 8)     --rp-blocks=N
 ##   --rp-side       time a view straight at the facades    --rp-env=night   time in this light

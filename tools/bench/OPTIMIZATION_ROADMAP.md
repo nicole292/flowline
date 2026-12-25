@@ -26,7 +26,7 @@ Even the lowest automatic resolution is not enough in heavy traffic. Resolution 
 
 | Switched off or simplified | Day | Night | Cockpit | Garage | Visible? |
 |---|---|---|---|---|---|
-| Glow (bloom) | 10% | 10% | 9% | 11% | Slightly: brake lamp and light cores lose their bloom |
+| Glow (bloom) | 10% | 10% | 9% | 11% | Yes: lamps lose their bloom, and on OpenGL everything brighter than white is cut (B4) |
 | Building material -> flat | 7% | 8% | 3% | 20% | Yes (cost check only) |
 | Road material -> flat | 7% | 7% | 4% | 22% | Yes (cost check only) |
 | Terrain material -> flat | 3% | 3% | 2% | 0% | Yes (cost check only) |
@@ -68,7 +68,7 @@ A2 should come before any change to automatic quality, because the freeze falsif
 | B6 | **Done** (`a31349a`): traffic Vanta gets lighter with distance | 12,679 fewer triangles per Vanta at 45 m: [results](results/VANTA_LOD_2026-12-24.md). Phone effect unknown | Low |
 | B3 | **Done** (`68e21eb`): rooms worked out only behind their glass, not skipped by day (they are faintly visible) | About 1% less GPU time in the city on PC, nothing in the countryside: [results](results/ROOMS_2026-12-25.md). Phone effect unknown | Low |
 | B5 | **Done** (`a5c88ed`): headlight sources hidden while dark | 7-9% less GPU time by day on PC with OpenGL, 18-20% on the iPhone type: [results](results/HEADLIGHTS_2026-12-24.md). Phone effect unknown | Low-medium: loading about 0.2 s longer, first launch about 1 s |
-| B4 | Cheaper glow with the same look (fewer blur steps) | Part of the 10%; must be tried | Low-medium, compare pictures |
+| B4 | **Measured, nothing changed**: cheaper glow | OpenGL offers no cheaper glow. iPhone type: at most 0.7%, visible at night: [results](results/GLOW_2026-12-25.md) | - |
 
 ### Stage C: use the GPU less when it is overloaded
 | | Change | Expected benefit | Risk | Look |
