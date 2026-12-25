@@ -274,6 +274,19 @@ def quality_steps(raw_path):
     return [[round(t - warm, 1) if warm is not None else None, x] for t, x in steps], pauses
 
 
+def view_problem(args, found, lines):
+    """Why a result does not show what was asked for, or None (see view_guard.gd)."""
+    for l in lines:
+        if l.startswith("BENCH FAIL "):
+            return "not valid: " + l[11:]
+    if "frame" not in found or "--menu" in args:
+        return None
+    asked = ([a[6:] for a in args if a.startswith("--cam=")] or ["near"])[-1]
+    if found.get("view") != asked:
+        return "not valid: asked for the view '%s', measured '%s'" % (asked, found.get("view", "unknown: test app without the view check"))
+    return None
+
+
 def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False, trace_s=2):
     """One launch of the test app. mode: 'free' (no cap, no auto quality), '30' or '60'."""
     args = SCENES[scene] + ["--car=" + car, "--bp-name=%s_%s" % (scene, mode), "--bp-secs=%d" % secs, "--bp-warm=%d" % warm,
@@ -376,6 +389,10 @@ def run(scene, car, mode, secs, warm=10, every=10.0, gpu=None, cold=False, trace
         r = {"error": "stopped, too hot: " + hot}
     elif pauses:
         r["error"] = "interrupted: the app was sent to the background"
+    wrong = view_problem(args, r, lines)
+    if wrong:
+        r["error"] = wrong
+        r.pop("frame", None)      # numbers of the wrong view are worse than none
     if "frame" not in r:
         r["error"] = r.get("error") or ("the app closed before finishing" if gone >= 3 else "no result in time")
         tail = [l for l in lines if l][-6:]

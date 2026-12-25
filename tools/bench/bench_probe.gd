@@ -181,6 +181,10 @@ func _finish() -> void:
 		"renderer": RenderingServer.get_current_rendering_method(), "gpu_name": RenderingServer.get_video_adapter_name(),
 		"window": "%dx%d" % [get_window().size.x, get_window().size.y], "hz": DisplayServer.screen_get_refresh_rate(),
 	}
+	var guard := get_node_or_null("/root/ViewGuard")
+	if guard:   # the view that was really on screen (view_guard.gd)
+		out["view"] = guard.seen.get_slice(" ", 0)
+		out["view_detail"] = guard.seen
 	print("BENCHJSON " + JSON.stringify(out))
 	await get_tree().create_timer(0.5, true).timeout
 	get_tree().quit()

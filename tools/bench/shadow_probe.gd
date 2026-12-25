@@ -114,7 +114,7 @@ func _place(z: float, cam_kind: String) -> void:
 		c.global_position = p + Vector3(0, 2.35, 6.4)
 		c.look_at(p + Vector3(0, 0.85, -25))
 		c.fov = 58.0
-	elif cam_kind == "cockpit":
+	elif cam_kind == "eye":   # the driver's eye position only: no cabin and no mirrors are drawn
 		c.global_position = p + Vector3(-0.37, 1.12, 0.3)
 		c.look_at(c.global_position + Vector3(0, -0.55, -30))
 		c.fov = 78.0
@@ -157,7 +157,7 @@ func _look() -> void:
 	var worst := {}
 	for env: String in str(a.get("sp-env", "day,sunset,night")).split(","):
 		game._set_env(env)
-		for cam: String in str(a.get("sp-cam", "chase,cockpit,mirror,orbit0,orbit50,orbit110,orbit180,orbit250,orbit310")).split(","):
+		for cam: String in str(a.get("sp-cam", "chase,eye,mirror,orbit0,orbit50,orbit110,orbit180,orbit250,orbit310")).split(","):
 			var n := 0
 			var other := 0
 			var effect := 0
@@ -200,7 +200,7 @@ func _time() -> void:
 	var names := ["all", "near", "none", "x20", "off"]
 	for env: String in str(a.get("sp-env", "day,night")).split(","):
 		game._set_env(env)
-		for cam: String in str(a.get("sp-cam", "chase,cockpit")).split(","):
+		for cam: String in str(a.get("sp-cam", "chase,eye")).split(","):
 			_place(game.player_root.position.z, cam)
 			var gpu := {}
 			var cpu := {}

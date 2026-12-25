@@ -17,7 +17,7 @@ FREE=$(powershell -NoProfile -c '[int]((Get-CimInstance Win32_OperatingSystem).F
 rm -rf "$STAGE" "$OUT"; mkdir -p "$STAGE"
 git archive "$REF" -- . ':!docs' ':!previews' | tar -xf - -C "$STAGE"
 [ -d .godot ] && cp -r .godot "$STAGE/.godot"          # imported assets: saves a full re-import
-cp tools/bench/bench_probe.gd "$STAGE/bench_probe.gd"
+cp tools/bench/bench_probe.gd tools/bench/view_guard.gd "$STAGE/"
 python -c "import zipfile,os; z=zipfile.ZipFile(os.path.expanduser('~/AppData/Roaming/Godot/export_templates/4.7.2.stable/android_source.zip')); [z.extract(n,'$STAGE/android/build') for n in z.namelist() if n.startswith('libs/release')]"
 python - "$STAGE" "$REF" "${X86:-0}" <<'P'
 import re, sys
@@ -25,7 +25,7 @@ stage, ref, x86 = sys.argv[1:]
 p = stage + "/project.godot"; s = open(p, encoding="utf-8").read()
 s = s.replace('config/name="FLOWLINE"', 'config/name="FLOWLINE_BENCH"')
 s = re.sub(r'config/version="[^"]*"', 'config/version="%s"' % ref, s)
-s = s.replace("[debug]", '[autoload]\n\nBenchProbe="*res://bench_probe.gd"\n\n[debug]', 1)
+s = s.replace("[debug]", '[autoload]\n\nBenchProbe="*res://bench_probe.gd"\nViewGuard="*res://view_guard.gd"\n\n[debug]', 1)
 assert "BenchProbe" in s
 open(p, "w", encoding="utf-8", newline="\n").write(s)
 p = stage + "/export_presets.cfg"; s = open(p, encoding="utf-8").read()
