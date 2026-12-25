@@ -254,17 +254,24 @@ void fragment() {
 
 	// Night: rooms lit at random (whole floors of some), warm or cool white;
 	// the lobby glows; architectural light under the parapet of some.
-	float h = hash(cell + floor(seed * 97.0));
-	float floor_on = step(0.55, hash(vec2(cell.y, seed * 31.0)));
-	float lit = step(mix(0.8, 0.55, floor_on), h);
-	vec3 office = mix(vec3(1.0, 0.84, 0.6), vec3(0.8, 0.9, 1.0), step(0.6, hash(cell.yx + seed)));
-	vec3 room_light = inside * office * lit * (0.7 + 0.6 * hash(cell * 1.7)) * (1.0 - blind_on * 0.4);
 	vec3 em = view_in * day_in * (1.0 - frame) * is_glass * (1.0 - rail);     // daylight inside
-	em += room_light * in_win * (1.0 - frame) * lights;
-	float shop = step(0.4, hash(vec2(floor(across / 8.0), seed * 5.0)));
-	em += lobby_in * vec3(1.0, 0.85, 0.65) * lobby_glass * shop * 0.7 * lights;
-	vec3 crown_col = mix(vec3(1.0, 0.9, 0.75), hue(cust.b), step(0.8, fract(seed * 7.1)) * 0.7);
-	em += crown_col * smoothstep(size.y - 2.4, size.y - 2.0, up) * (1.0 - top) * 1.1 * night * step(0.55, fract(seed * 4.3));
+	// By day none of this is lit, and behind a wall there is nothing to light.
+	if (lights > 0.0) {
+		if (in_win > 0.0) {
+			float h = hash(cell + floor(seed * 97.0));
+			float floor_on = step(0.55, hash(vec2(cell.y, seed * 31.0)));
+			float lit = step(mix(0.8, 0.55, floor_on), h);
+			vec3 office = mix(vec3(1.0, 0.84, 0.6), vec3(0.8, 0.9, 1.0), step(0.6, hash(cell.yx + seed)));
+			vec3 room_light = inside * office * lit * (0.7 + 0.6 * hash(cell * 1.7)) * (1.0 - blind_on * 0.4);
+			em += room_light * in_win * (1.0 - frame) * lights;
+		}
+		if (lobby_glass > 0.0) {
+			float shop = step(0.4, hash(vec2(floor(across / 8.0), seed * 5.0)));
+			em += lobby_in * vec3(1.0, 0.85, 0.65) * lobby_glass * shop * 0.7 * lights;
+		}
+		vec3 crown_col = mix(vec3(1.0, 0.9, 0.75), hue(cust.b), step(0.8, fract(seed * 7.1)) * 0.7);
+		em += crown_col * smoothstep(size.y - 2.4, size.y - 2.0, up) * (1.0 - top) * 1.1 * night * step(0.55, fract(seed * 4.3));
+	}
 	EMISSION = em;
 	}
 	}

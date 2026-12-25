@@ -46,8 +46,8 @@ float in_tunnel(float z) {
 	return max(a, b);
 }
 
-float line_mask(float d, float half_w) {
-	float fw = max(fwidth(d), 0.0005);
+// fw: how much of the road one pixel covers sideways (the same for every line).
+float line_mask(float d, float half_w, float fw) {
 	return 1.0 - smoothstep(half_w - fw, half_w + fw, abs(d));
 }
 
@@ -85,20 +85,23 @@ void fragment() {
 
 	// Edge lines: solid and wide, yellow by the median, white on the outside.
 	float paint = 0.0;
-	float edge_l = line_mask(lx_road + half_road - 0.25, 0.11);
-	float edge_r = line_mask(lx_road - half_road + 0.25, 0.11);
-	paint = max(paint, max(edge_l, edge_r));
+	vec2 px = fwidth(p);
+	float fwx = max(px.x, 0.0005);
+	float edge_l = line_mask(lx_road + half_road - 0.25, 0.11, fwx);
+	float edge_r = line_mask(lx_road - half_road + 0.25, 0.11, fwx);
+	paint = max(edge_l, edge_r);
 	float zz = mod(p.y, dash_period);
-	float fwz = max(fwidth(p.y), 0.001);
+	float fwz = max(px.y, 0.001);
 	float dash = smoothstep(0.0, fwz, zz) * (1.0 - smoothstep(dash_length - fwz, dash_length + fwz, zz));
-	for (int k = 1; k < lanes; k++) {
-		float x0 = -half_road + float(k) * lane_width;
-		if (two_way && k == lanes / 2) {
-			paint = max(paint, line_mask(lx_road - x0 - 0.17, 0.065));
-			paint = max(paint, line_mask(lx_road - x0 + 0.17, 0.065));
-		} else {
-			paint = max(paint, line_mask(lx_road - x0, 0.075) * dash);
-		}
+	// Only the nearest line between two lanes can reach this pixel (two-way road:
+	// the solid double line in the middle, or the dashed line beside it).
+	float line_k = clamp(floor((lx_road + half_road) / lane_width + 0.5), 1.0, float(lanes) - 1.0);
+	float line_d = abs(lx_road + half_road - line_k * lane_width);
+	if (two_way) {
+		paint = max(paint, line_mask(abs(lx_road) - 0.17, 0.065, fwx));
+		paint = max(paint, line_mask(abs(lx_road) - lane_width, 0.075, fwx) * dash);
+	} else {
+		paint = max(paint, line_mask(line_d, 0.075, fwx) * dash);
 	}
 	// Lightly worn paint: a little aggregate shows through.
 	paint *= smoothstep(0.0, 0.4, a1.r * 0.8 + mid * 0.5);
@@ -108,17 +111,10 @@ void fragment() {
 	// and along both edge lines. By day white/amber dots; at night (lamps > 0)
 	// they catch the headlights and glow far down the road.
 	float sz = mod(p.y + stud_period * 0.5 - dash_length - 1.5, stud_period) - stud_period * 0.5;
-	float stud = 0.0;
-	float amber = 0.0;
 	float sy = 1.0 - smoothstep(0.07, 0.07 + fwz, abs(sz));
-	for (int k = 1; k < lanes; k++) {
-		float x0 = -half_road + float(k) * lane_width;
-		stud = max(stud, line_mask(lx_road - x0, 0.065) * sy);
-	}
-	float sl = line_mask(lx_road + half_road - 0.48, 0.06) * sy;
-	float sr = line_mask(lx_road - half_road + 0.48, 0.06) * sy;
-	amber = sl;
-	stud = max(stud, max(sl, sr));
+	float amber = line_mask(lx_road + half_road - 0.48, 0.06, fwx) * sy;
+	float sr = line_mask(lx_road - half_road + 0.48, 0.06, fwx) * sy;
+	float stud = max(line_mask(line_d, 0.065, fwx) * sy, max(amber, sr));
 
 	vec3 col = mix(asphalt, line_col, paint);
 	vec3 stud_col = mix(vec3(0.85, 0.85, 0.8), vec3(1.0, 0.6, 0.05), amber);
@@ -187,7 +183,7 @@ void fragment() {
 	NORMAL_MAP = mix(NORMAL_MAP, vec3(0.5, 0.5 + 0.35 * sin(p.y * 12.566), 1.0), rumble * 0.8);
 	// Grain detail fades out with distance: far away (and at grazing angles)
 	// a full-strength normal map turns into sparkling noise.
-	float near_detail = 1.0 - smoothstep(0.02, 0.12, length(fwidth(uv)));
+	float near_detail = 1.0 - smoothstep(0.02, 0.12, length(px) / tile);
 	NORMAL_MAP_DEPTH = mix(0.15, 0.7, near_detail) * mix(1.0, 0.3, paint);
 	ROUGHNESS = mix(mix(mix(max(rough, 0.78), 0.55, paint), 0.3, stud), mix(0.32, 0.04, puddle), wet);
 	SPECULAR = mix(0.35, 0.6, wet);
