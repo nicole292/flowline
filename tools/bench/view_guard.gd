@@ -13,6 +13,7 @@ const PROBE_OPTIONS := {
 	"bench_probe": "bp-cap bp-dense bp-loop bp-name bp-secs bp-swap bp-warm",
 	"glow_probe": "gp-after gp-blocks gp-brake gp-env gp-look gp-mirror gp-move gp-out gp-tunnel",
 	"headlight_probe": "hp-after hp-blocks hp-fade",
+	"material_probe": "mp-after mp-blocks mp-dense mp-env mp-here mp-look mp-mat mp-mirror mp-move mp-out mp-places mp-set mp-side mp-tunnel mp-two",
 	"room_probe": "rp-after rp-blocks rp-env rp-look rp-out rp-places rp-side",
 	"shadow_probe": "sp-after sp-blocks sp-cam sp-env sp-look sp-out sp-places sp-reach sp-step sp-time",
 	"startup_probe": "sp-again sp-cap sp-car sp-early sp-interrupt sp-keys sp-night sp-quit sp-shot sp-toggle sp-view",
