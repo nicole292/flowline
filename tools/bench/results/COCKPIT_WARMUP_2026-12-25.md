@@ -2,6 +2,8 @@
 
 Tested 2026-12-25 on PC. **Not measured on a phone.** Baseline: `e923c0e`. The benchmark tools were changed. **The game was not changed:** the fix works, but makes the first launch clearly longer, so it is only proposed here.
 
+**Update, same day:** the full version was approved provisionally and is in the game since `172f010`: [results](COCKPIT_WARMUP_INTEGRATED_2026-12-25.md).
+
 ## Result
 - **Cause found.** The cockpit is only loaded when the view is first used (since `c94e0db`, because loading it at start froze fresh iPhone installs). So the shader warm-up behind the loading screen never sees it. The first look from the seat on a first launch builds 51 shader versions at once: **a freeze of 2.6-2.8 s**, then one of about 0.5 s.
 - My earlier runs hid this: they started in the cockpit, and the probe counted that frame as loading. The 238 and 282 ms seen then are other, later versions (table below), not a sign that B5 or B3 made anything worse.
