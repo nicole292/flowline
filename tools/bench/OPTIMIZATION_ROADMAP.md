@@ -57,6 +57,7 @@ The posts and poles are two objects of 770 m each. Both are drawn again for each
 |---|---|---|---|---|
 | A1 | Fix 1: shader warm-up spread over frames, visible loading screen | None directly | Low-medium | Same |
 | A2 | Fix 2: prepare the shadows-off shaders | Indirect: automatic quality stops making wrong decisions after the freeze | Low | Same |
+| A3 | **Proposed, not in the game**: prepare the cockpit's shaders too. View check for all benchmarks: done | None directly | Low; first launch 4-6 s longer on PC: [results](results/COCKPIT_WARMUP_2026-12-25.md) | Same |
 
 A2 should come before any change to automatic quality, because the freeze falsifies its measurements.
 

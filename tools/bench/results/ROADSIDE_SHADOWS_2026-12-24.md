@@ -52,3 +52,5 @@ Now against the cut, compared pixel by pixel: day, sunset and night, nine camera
 114 automated tests pass (game unchanged, no new test needed).
 
 Repeat: `PROBE=shadow bash tools/bench/traffic_check.sh 3a4a6d6 --play --autopilot --seed=5 --sp-time --sp-blocks=10`, and the same without `--play --autopilot --seed=5` and with `--sp-look --sp-places=16 --sp-env=day` for the pictures. `METHOD=mobile` selects the iPhone type.
+
+Note 2026-12-25: "cockpit view" here means the camera at the driver's eye, without cabin and mirrors: [check](COCKPIT_WARMUP_2026-12-25.md#earlier-results-checked).

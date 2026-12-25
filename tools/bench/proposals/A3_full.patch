@@ -1,0 +1,220 @@
+diff --git a/scripts/game/cockpit.gd b/scripts/game/cockpit.gd
+index 7a1e9e7..1aa68fd 100644
+--- a/scripts/game/cockpit.gd
++++ b/scripts/game/cockpit.gd
+@@ -122,6 +122,74 @@ func _notification(what: int) -> void:
+ 			_side_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+ 
+ 
++const WARM_LAYER := 1 << 19   ## render layer of the stand-ins below: only their own lamps light them
++
++
++## Small stand-ins with every kind of surface the cockpits use, for the shader
++## warm-up on OpenGL (game.gd). The rig itself is only loaded when the view is
++## first used; without these the first look from the seat built about 50 shader
++## versions at once and froze the race for seconds on a fresh install. A shader
++## depends on a material's switches, not on its colours or pictures, so no
++## model and no texture is needed (tests/test_cockpit_warm_up.gd compares the
++## switches with the real cockpits). Keep the materials: with them stay the shaders.
++static func warm_up_materials(for_bike: bool) -> Array[Material]:
++	var out: Array[Material] = []
++	var looks := [
++			{},
++			{"cull_mode": BaseMaterial3D.CULL_DISABLED},
++			{"cull_mode": BaseMaterial3D.CULL_DISABLED, "emission_enabled": true},
++			{"rim_enabled": true},   # the driver's skin
++			{"cull_mode": BaseMaterial3D.CULL_DISABLED, "normal_enabled": true, "uv1_triplanar": true,   # leather, fabric
++				"texture_filter": BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC},
++			{"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED},
++			{"cull_mode": BaseMaterial3D.CULL_DISABLED, "shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED}]   # mirrors
++	if for_bike:   # the screen
++		looks.append({"cull_mode": BaseMaterial3D.CULL_DISABLED, "transparency": BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS})
++	else:   # carbon
++		looks.append({"clearcoat_enabled": true, "normal_enabled": true, "uv1_triplanar": true,
++				"texture_filter": BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC})
++	for look: Dictionary in looks:
++		var m := StandardMaterial3D.new()
++		for k in look:
++			m.set(k, look[k])
++		out.append(m)
++	for s in [] if for_bike else [preload("res://shaders/cockpit_cluster.gdshader"), preload("res://shaders/cockpit_nav.gdshader")]:
++		var sm := ShaderMaterial.new()
++		sm.shader = s
++		out.append(sm)
++	return out
++
++
++static func warm_up_stand_ins(materials: Array[Material], with_text: bool) -> Node3D:
++	var root := Node3D.new()
++	var box := BoxMesh.new()
++	box.size = Vector3.ONE * 0.1
++	for i in materials.size():
++		var mi := MeshInstance3D.new()
++		mi.mesh = box
++		mi.material_override = materials[i]
++		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # like the cabin
++		mi.layers = WARM_LAYER
++		mi.position.x = 0.15 * (i - materials.size() * 0.5)
++		root.add_child(mi)
++	if with_text:   # a car's display: 3D text brings its own material
++		var text := _screen_text(24, Color.WHITE)
++		text.text = "0"
++		text.layers = WARM_LAYER
++		text.position.y = 0.2
++		root.add_child(text)
++	for l: Light3D in [OmniLight3D.new(), SpotLight3D.new()]:   # the cabin's fill light, the headlights
++		l.light_cull_mask = WARM_LAYER
++		l.light_energy = 0.01
++		l.shadow_enabled = false
++		l.position.y = 1.0
++		l.rotation.x = -PI * 0.5
++		if l is SpotLight3D:
++			(l as SpotLight3D).spot_angle = 80.0
++		root.add_child(l)
++	return root
++
++
+ ## Finds the modelled mirror glass (material "Mirror") and lays the live
+ ## rear view over it. A car has one mirror; a bike two, each showing its side.
+ func _build_mirrors() -> void:
+@@ -351,6 +419,12 @@ func _screen_quad(size: Vector2, xf: Transform3D, mat: Material) -> void:
+ 
+ 
+ func _screen_label(px: int, col: Color) -> Label3D:
++	var l := _screen_text(px, col)
++	_model.add_child(l)
++	return l
++
++
++static func _screen_text(px: int, col: Color) -> Label3D:
+ 	var l := Label3D.new()
+ 	l.font = UiTheme.BOLD
+ 	l.font_size = maxi(px, 8)
+@@ -362,7 +436,6 @@ func _screen_label(px: int, col: Color) -> Label3D:
+ 	l.layers = LAYER
+ 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+ 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+-	_model.add_child(l)
+ 	return l
+ 
+ 
+diff --git a/scripts/game/game.gd b/scripts/game/game.gd
+index e1c3445..2fa7b78 100644
+--- a/scripts/game/game.gd
++++ b/scripts/game/game.gd
+@@ -110,6 +110,8 @@ var _loaded_car := ""
+ ## froze at launch while loading it (build 18 startup log).
+ var _cockpit_car := ""
+ var _cockpit_on := false
++var _cabin_looks: Array[Material] = []   ## keeps the cockpit's shaders ready (_warm_up)
++var _warm_cabin: Node3D
+ var _time_left := 0.0
+ var _next_cp := CHECKPOINT_M
+ var _checkpoints := 0
+@@ -1014,6 +1016,13 @@ func _warm_up() -> void:
+ 	add_child(smi)
+ 	smi.position = cam.origin + fwd.normalized() * 14.0 + Vector3(0, -5.0 - cam.origin.y, 0)
+ 	temp.append(smi)
++	# The surfaces of the driver's view, without loading a cockpit (see
++	# _cockpit_car). Vulkan/Metal builds its versions another way: not there.
++	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
++		_cabin_looks = Cockpit.warm_up_materials(player_view.is_bike)
++		_warm_cabin = Cockpit.warm_up_stand_ins(_cabin_looks + ([player_view.paint_material()] as Array[Material]), not player_view.is_bike)
++		add_child(_warm_cabin)
++		_warm_cabin.position = smi.position + Vector3(0, 1.0, 0)
+ 	_warm_was_wet = CarVisual._wet_on
+ 	CarVisual.set_wet(get_tree(), true)
+ 	player_view.set_brake(true)
+@@ -1126,6 +1135,8 @@ func _warm_all(p0: float, p1: float) -> bool:
+ ## police lamps); _lamps_back() puts exactly those back on.
+ func _lamps_warm_up(kind: String) -> void:
+ 	for l in find_children("*", kind, true, false):
++		if l is OmniLight3D and l.get_parent() == _warm_cabin:
++			continue   # a cabin is never without its own light
+ 		if (l as Light3D).visible:
+ 			(l as Light3D).visible = false
+ 			_warm_lamps.append(l)
+@@ -1167,6 +1178,9 @@ func _end_warm_up() -> void:
+ 		return
+ 	_warming = false
+ 	_clear_warm_up()
++	if is_instance_valid(_warm_cabin):
++		_warm_cabin.queue_free()
++		_warm_cabin.visible = false
+ 	_warm = null
+ 	get_viewport().disable_3d = false
+ 	_apply_quality()   # full resolution again
+diff --git a/tests/test_cockpit_warm_up.gd b/tests/test_cockpit_warm_up.gd
+new file mode 100644
+index 0000000..2371c2a
+--- /dev/null
++++ b/tests/test_cockpit_warm_up.gd
+@@ -0,0 +1,68 @@
++extends RefCounted
++## The start-up warm-up stands in for the cockpits (Cockpit.warm_up_materials).
++## Every kind of surface a real cockpit uses must be covered, or the first look
++## from the driver's seat freezes the race on a fresh install.
++
++var t
++
++
++## What decides the shader: a material's switches, not its colours or pictures.
++static func _look(m: Material) -> String:
++	if m is ShaderMaterial:
++		return (m as ShaderMaterial).shader.resource_path
++	var s := ""
++	for p in m.get_property_list():
++		if p["usage"] & PROPERTY_USAGE_STORAGE and p["type"] in [TYPE_BOOL, TYPE_INT] \
++				and p["name"] not in ["render_priority", "resource_local_to_scene"]:
++			var v := int(m.get(p["name"]))
++			if v != 0:
++				s += "%s=%d " % [p["name"], v]
++	return s
++
++
++func test_every_cockpit_surface_is_warmed_up() -> void:
++	var root: Node = (Engine.get_main_loop() as SceneTree).root
++	for c in CarCatalog.PLAYER_CARS:
++		var v := CarVisual.new()
++		root.add_child(v)
++		v.setup(c["id"], Color.RED)
++		var known := {"res://shaders/car_paint.gdshader": true}   # the player's paint is added in game.gd
++		for m in Cockpit.warm_up_materials(v.is_bike):
++			known[_look(m)] = true
++		var pit := Cockpit.new()
++		root.add_child(pit)
++		pit.build(v.is_bike, v.paint_material(), c["id"])
++		pit.set_skin("medium")   # as the game does
++		pit.set_night(true)
++		pit.visible = true
++		pit.update(0.3, 0.5, 0.5, 3, "120")
++		var n := 0
++		t.check(pit.find_children("*", "Label3D", true, false).is_empty() == v.is_bike, "%s: only a car's display has 3D text" % c["id"])
++		for g in pit.find_children("*", "MeshInstance3D", true, false):
++			for i in g.mesh.get_surface_count():
++				var m: Material = g.get_active_material(i)
++				if m == null:
++					continue
++				n += 1
++				t.check(known.has(_look(m)), "%s, %s: a surface the warm-up does not know: %s" % [c["id"], g.name, _look(m)])
++		t.check(n > 8, "%s: the cockpit was really built (%d surfaces)" % [c["id"], n])
++		pit.free()
++		v.free()
++
++
++func test_stand_ins_stay_apart_from_the_game() -> void:
++	var looks := Cockpit.warm_up_materials(false)
++	var root := Cockpit.warm_up_stand_ins(looks, true)
++	var lamps := 0
++	var things := 0
++	for n in root.get_children():
++		if n is Light3D:
++			lamps += 1
++			t.check(n.light_cull_mask == Cockpit.WARM_LAYER, "its lamps light nothing else")
++			t.check(not n.shadow_enabled, "its lamps cast no shadows")
++		else:
++			things += 1
++			t.check(n.layers == Cockpit.WARM_LAYER, "own render layer")
++			t.check(n.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "no shadow, like the cabin")
++	t.check(things == looks.size() + 1 and lamps == 2, "one thing per look, a text and both kinds of lamp")
++	root.free()
