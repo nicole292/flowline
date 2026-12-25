@@ -110,6 +110,8 @@ var _loaded_car := ""
 ## froze at launch while loading it (build 18 startup log).
 var _cockpit_car := ""
 var _cockpit_on := false
+var _cabin_looks: Array[Material] = []   ## keeps the cockpit's shaders ready (_warm_up)
+var _warm_cabin: Node3D
 var _time_left := 0.0
 var _next_cp := CHECKPOINT_M
 var _checkpoints := 0
@@ -1014,6 +1016,13 @@ func _warm_up() -> void:
 	add_child(smi)
 	smi.position = cam.origin + fwd.normalized() * 14.0 + Vector3(0, -5.0 - cam.origin.y, 0)
 	temp.append(smi)
+	# The surfaces of the driver's view, without loading a cockpit (see
+	# _cockpit_car). Vulkan/Metal builds its versions another way: not there.
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		_cabin_looks = Cockpit.warm_up_materials(player_view.is_bike)
+		_warm_cabin = Cockpit.warm_up_stand_ins(_cabin_looks + ([player_view.paint_material()] as Array[Material]), not player_view.is_bike)
+		add_child(_warm_cabin)
+		_warm_cabin.position = smi.position + Vector3(0, 1.0, 0)
 	_warm_was_wet = CarVisual._wet_on
 	CarVisual.set_wet(get_tree(), true)
 	player_view.set_brake(true)
@@ -1126,6 +1135,8 @@ func _warm_all(p0: float, p1: float) -> bool:
 ## police lamps); _lamps_back() puts exactly those back on.
 func _lamps_warm_up(kind: String) -> void:
 	for l in find_children("*", kind, true, false):
+		if l is OmniLight3D and l.get_parent() == _warm_cabin:
+			continue   # a cabin is never without its own light
 		if (l as Light3D).visible:
 			(l as Light3D).visible = false
 			_warm_lamps.append(l)
@@ -1167,6 +1178,9 @@ func _end_warm_up() -> void:
 		return
 	_warming = false
 	_clear_warm_up()
+	if is_instance_valid(_warm_cabin):
+		_warm_cabin.queue_free()
+		_warm_cabin.visible = false
 	_warm = null
 	get_viewport().disable_3d = false
 	_apply_quality()   # full resolution again

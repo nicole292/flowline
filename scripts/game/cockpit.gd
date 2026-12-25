@@ -122,6 +122,74 @@ func _notification(what: int) -> void:
 			_side_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
+const WARM_LAYER := 1 << 19   ## render layer of the stand-ins below: only their own lamps light them
+
+
+## Small stand-ins with every kind of surface the cockpits use, for the shader
+## warm-up on OpenGL (game.gd). The rig itself is only loaded when the view is
+## first used; without these the first look from the seat built about 50 shader
+## versions at once and froze the race for seconds on a fresh install. A shader
+## depends on a material's switches, not on its colours or pictures, so no
+## model and no texture is needed (tests/test_cockpit_warm_up.gd compares the
+## switches with the real cockpits). Keep the materials: with them stay the shaders.
+static func warm_up_materials(for_bike: bool) -> Array[Material]:
+	var out: Array[Material] = []
+	var looks := [
+			{},
+			{"cull_mode": BaseMaterial3D.CULL_DISABLED},
+			{"cull_mode": BaseMaterial3D.CULL_DISABLED, "emission_enabled": true},
+			{"rim_enabled": true},   # the driver's skin
+			{"cull_mode": BaseMaterial3D.CULL_DISABLED, "normal_enabled": true, "uv1_triplanar": true,   # leather, fabric
+				"texture_filter": BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC},
+			{"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED},
+			{"cull_mode": BaseMaterial3D.CULL_DISABLED, "shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED}]   # mirrors
+	if for_bike:   # the screen
+		looks.append({"cull_mode": BaseMaterial3D.CULL_DISABLED, "transparency": BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS})
+	else:   # carbon
+		looks.append({"clearcoat_enabled": true, "normal_enabled": true, "uv1_triplanar": true,
+				"texture_filter": BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC})
+	for look: Dictionary in looks:
+		var m := StandardMaterial3D.new()
+		for k in look:
+			m.set(k, look[k])
+		out.append(m)
+	for s in [] if for_bike else [preload("res://shaders/cockpit_cluster.gdshader"), preload("res://shaders/cockpit_nav.gdshader")]:
+		var sm := ShaderMaterial.new()
+		sm.shader = s
+		out.append(sm)
+	return out
+
+
+static func warm_up_stand_ins(materials: Array[Material], with_text: bool) -> Node3D:
+	var root := Node3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE * 0.1
+	for i in materials.size():
+		var mi := MeshInstance3D.new()
+		mi.mesh = box
+		mi.material_override = materials[i]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # like the cabin
+		mi.layers = WARM_LAYER
+		mi.position.x = 0.15 * (i - materials.size() * 0.5)
+		root.add_child(mi)
+	if with_text:   # a car's display: 3D text brings its own material
+		var text := _screen_text(24, Color.WHITE)
+		text.text = "0"
+		text.layers = WARM_LAYER
+		text.position.y = 0.2
+		root.add_child(text)
+	for l: Light3D in [OmniLight3D.new(), SpotLight3D.new()]:   # the cabin's fill light, the headlights
+		l.light_cull_mask = WARM_LAYER
+		l.light_energy = 0.01
+		l.shadow_enabled = false
+		l.position.y = 1.0
+		l.rotation.x = -PI * 0.5
+		if l is SpotLight3D:
+			(l as SpotLight3D).spot_angle = 80.0
+		root.add_child(l)
+	return root
+
+
 ## Finds the modelled mirror glass (material "Mirror") and lays the live
 ## rear view over it. A car has one mirror; a bike two, each showing its side.
 func _build_mirrors() -> void:
@@ -351,6 +419,12 @@ func _screen_quad(size: Vector2, xf: Transform3D, mat: Material) -> void:
 
 
 func _screen_label(px: int, col: Color) -> Label3D:
+	var l := _screen_text(px, col)
+	_model.add_child(l)
+	return l
+
+
+static func _screen_text(px: int, col: Color) -> Label3D:
 	var l := Label3D.new()
 	l.font = UiTheme.BOLD
 	l.font_size = maxi(px, 8)
@@ -362,7 +436,6 @@ func _screen_label(px: int, col: Color) -> Label3D:
 	l.layers = LAYER
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_model.add_child(l)
 	return l
 
 
