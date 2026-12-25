@@ -1,0 +1,116 @@
+diff --git a/shaders/building.gdshader b/shaders/building.gdshader
+--- a/shaders/building.gdshader
++++ b/shaders/building.gdshader
+@@ -28,6 +28,9 @@
+ varying vec3 cam_l;     // camera, in the same local metres
+ varying vec3 wn;        // world-space face normal and up, to bend the normal for ledges
+ varying vec3 wup;
++varying flat vec4 v_tint;    // facade colour, mpick
++varying flat vec4 v_glass;   // glass colour, its roughness
++varying flat vec3 v_kind;    // bay width, window start, balconies
+ varying flat vec4 cust;   // flat: interpolation error, amplified by hash(), made the facades glitter
+ 
+ void vertex() {
+@@ -38,6 +41,17 @@
+ 	cam_l = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz * size;
+ 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+ 	wup = normalize(MODEL_MATRIX[1].xyz);
++	// What is the same for the whole building is worked out here, once per corner.
++	float seed = cust.r;
++	float mpick = fract(seed * 7.3);
++	vec3 tint = mpick < 0.3 ? vec3(0.42, 0.42, 0.41) : mpick < 0.55 ? vec3(0.5, 0.44, 0.36)
++			: mpick < 0.8 ? vec3(0.42, 0.26, 0.2) : vec3(0.24, 0.25, 0.27);
++	v_tint = vec4(tint * (0.9 + 0.2 * fract(seed * 13.7)), mpick);
++	vec3 glass = mix(vec3(0.05, 0.08, 0.11), vec3(0.06, 0.1, 0.1), fract(seed * 3.1));
++	glass = mix(glass, vec3(0.1, 0.08, 0.06), step(0.7, fract(seed * 5.7)));            // bronze glass
++	v_glass = vec4(glass, mix(0.32, 0.42, fract(seed * 8.3)));
++	float ribbon = step(0.75, fract(seed * 2.9));    // long horizontal strip windows on some blocks
++	v_kind = vec3(mix(2.6, 3.6, fract(seed * 4.9)), mix(0.2, 0.3, fract(seed * 2.3)) * (1.0 - ribbon), step(0.6, fract(seed * 6.1)));
+ }
+ 
+ float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+@@ -114,12 +128,9 @@
+ 	} else {
+ 
+ 	// Facade material: grey concrete, warm sandstone, red-brown brick or charcoal panels.
+-	float mpick = fract(seed * 7.3);
+-	vec3 tint = mpick < 0.3 ? vec3(0.42, 0.42, 0.41) : mpick < 0.55 ? vec3(0.5, 0.44, 0.36)
+-			: mpick < 0.8 ? vec3(0.42, 0.26, 0.2) : vec3(0.24, 0.25, 0.27);
+-	tint *= 0.9 + 0.2 * fract(seed * 13.7);
+-	vec3 glass = mix(vec3(0.05, 0.08, 0.11), vec3(0.06, 0.1, 0.1), fract(seed * 3.1));
+-	glass = mix(glass, vec3(0.1, 0.08, 0.06), step(0.7, fract(seed * 5.7)));            // bronze glass
++	float mpick = v_tint.a;
++	vec3 tint = v_tint.rgb;
++	vec3 glass = v_glass.rgb;
+ 	float n_big = texture(noise_tex, vec2(across * 0.02, up * 0.01) + seed).r;
+ 
+ 	if (roof) {
+@@ -138,7 +149,7 @@
+ 
+ 	bool tower = style < 0.5;
+ 	float floor_h = tower ? 3.6 : 3.2;
+-	float bay = tower ? 1.5 : mix(2.6, 3.6, fract(seed * 4.9));
++	float bay = tower ? 1.5 : v_kind.x;
+ 	float lobby_h = tower ? 5.4 : 4.2;
+ 	vec2 cell = vec2(floor(across / bay), floor((up - lobby_h) / floor_h));
+ 	vec2 f = vec2(fract(across / bay), fract((up - lobby_h) / floor_h));
+@@ -147,13 +158,12 @@
+ 	float rnd = hash(cell + seed * 13.0);
+ 
+ 	// Window opening inside the bay (room units), per building style.
+-	float ribbon = step(0.75, fract(seed * 2.9));    // long horizontal strip windows on some blocks
+-	vec2 w0 = tower ? vec2(0.035, 0.1) : vec2(mix(0.2, 0.3, fract(seed * 2.3)) * (1.0 - ribbon), 0.28);
++	vec2 w0 = tower ? vec2(0.035, 0.1) : vec2(v_kind.y, 0.28);
+ 	vec2 w1 = tower ? vec2(0.965, 0.92) : vec2(1.0 - w0.x, 0.8);
+ 	float in_win = step(w0.x, f.x) * step(f.x, w1.x) * step(w0.y, f.y) * step(f.y, w1.y);
+ 	in_win *= (1.0 - top) * (1.0 - lobby);
+ 	// Balconies on some apartment blocks: a slab at each floor with a railing.
+-	float balc = (tower ? 0.0 : step(0.6, fract(seed * 6.1))) * (1.0 - lobby) * (1.0 - top);
++	float balc = (tower ? 0.0 : v_kind.z) * (1.0 - lobby) * (1.0 - top);
+ 	float balc_bay = balc * step(0.5, fract(cell.x * 0.5 + seed));      // every other bay
+ 
+ 	// The view ray in room units: across, up, into the building.
+@@ -235,7 +245,7 @@
+ 	ALBEDO = albedo;
+ 	float glass_now = is_glass * (1.0 - frame) * (1.0 - rail) * (1.0 - top);
+ 	METALLIC = glass_now * (tower ? 0.08 : 0.0) + frame * 0.3;
+-	ROUGHNESS = mix(0.88 - 0.1 * ledge, mix(0.32, 0.42, fract(seed * 8.3)), glass_now);   // dusty city glass, not mirrors
++	ROUGHNESS = mix(0.88 - 0.1 * ledge, v_glass.a, glass_now);   // dusty city glass, not mirrors
+ 	SPECULAR = mix(0.3, tower ? 0.4 : 0.35, glass_now);
+ 
+ 	// Bent normals: ledges and sills face up/down so the sun lights their top
+@@ -254,17 +264,24 @@
+ 
+ 	// Night: rooms lit at random (whole floors of some), warm or cool white;
+ 	// the lobby glows; architectural light under the parapet of some.
+-	float h = hash(cell + floor(seed * 97.0));
+-	float floor_on = step(0.55, hash(vec2(cell.y, seed * 31.0)));
+-	float lit = step(mix(0.8, 0.55, floor_on), h);
+-	vec3 office = mix(vec3(1.0, 0.84, 0.6), vec3(0.8, 0.9, 1.0), step(0.6, hash(cell.yx + seed)));
+-	vec3 room_light = inside * office * lit * (0.7 + 0.6 * hash(cell * 1.7)) * (1.0 - blind_on * 0.4);
+ 	vec3 em = view_in * day_in * (1.0 - frame) * is_glass * (1.0 - rail);     // daylight inside
+-	em += room_light * in_win * (1.0 - frame) * lights;
+-	float shop = step(0.4, hash(vec2(floor(across / 8.0), seed * 5.0)));
+-	em += lobby_in * vec3(1.0, 0.85, 0.65) * lobby_glass * shop * 0.7 * lights;
+-	vec3 crown_col = mix(vec3(1.0, 0.9, 0.75), hue(cust.b), step(0.8, fract(seed * 7.1)) * 0.7);
+-	em += crown_col * smoothstep(size.y - 2.4, size.y - 2.0, up) * (1.0 - top) * 1.1 * night * step(0.55, fract(seed * 4.3));
++	// By day none of this is lit, and behind a wall there is nothing to light.
++	if (lights > 0.0) {
++		if (in_win > 0.0) {
++			float h = hash(cell + floor(seed * 97.0));
++			float floor_on = step(0.55, hash(vec2(cell.y, seed * 31.0)));
++			float lit = step(mix(0.8, 0.55, floor_on), h);
++			vec3 office = mix(vec3(1.0, 0.84, 0.6), vec3(0.8, 0.9, 1.0), step(0.6, hash(cell.yx + seed)));
++			vec3 room_light = inside * office * lit * (0.7 + 0.6 * hash(cell * 1.7)) * (1.0 - blind_on * 0.4);
++			em += room_light * in_win * (1.0 - frame) * lights;
++		}
++		if (lobby_glass > 0.0) {
++			float shop = step(0.4, hash(vec2(floor(across / 8.0), seed * 5.0)));
++			em += lobby_in * vec3(1.0, 0.85, 0.65) * lobby_glass * shop * 0.7 * lights;
++		}
++		vec3 crown_col = mix(vec3(1.0, 0.9, 0.75), hue(cust.b), step(0.8, fract(seed * 7.1)) * 0.7);
++		em += crown_col * smoothstep(size.y - 2.4, size.y - 2.0, up) * (1.0 - top) * 1.1 * night * step(0.55, fract(seed * 4.3));
++	}
+ 	EMISSION = em;
+ 	}
+ 	}

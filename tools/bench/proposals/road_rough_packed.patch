@@ -1,0 +1,49 @@
+diff --git a/scripts/game/highway_world.gd b/scripts/game/highway_world.gd
+--- a/scripts/game/highway_world.gd
++++ b/scripts/game/highway_world.gd
+@@ -246,9 +246,8 @@
+ func _road_material(center: float) -> ShaderMaterial:
+ 	var m := ShaderMaterial.new()
+ 	m.shader = load("res://shaders/road.gdshader")
+-	m.set_shader_parameter("albedo_tex", _tex("asphalt_albedo"))
++	m.set_shader_parameter("albedo_rough_tex", load("res://assets/env/textures/asphalt_albedo_rough.png"))
+ 	m.set_shader_parameter("normal_tex", _tex("asphalt_normal"))
+-	m.set_shader_parameter("rough_tex", _tex("asphalt_rough"))
+ 	m.set_shader_parameter("noise_tex", noise_tex)
+ 	m.set_shader_parameter("lane_width", LANE_W)
+ 	m.set_shader_parameter("lanes", LANES)
+diff --git a/shaders/road.gdshader b/shaders/road.gdshader
+--- a/shaders/road.gdshader
++++ b/shaders/road.gdshader
+@@ -8,9 +8,8 @@
+ // Mipmapped textures (fewer texture reads, no far shimmer); the bias keeps
+ // the near road and grass as crisp as the full-size texture looked.
+ const float MIP_BIAS = -1.0;
+-uniform sampler2D albedo_tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
++uniform sampler2D albedo_rough_tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+ uniform sampler2D normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+-uniform sampler2D rough_tex : repeat_enable, filter_linear_mipmap_anisotropic;
+ uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap;
+ uniform float tile = 3.0;
+ uniform float lane_width = 3.6;
+@@ -54,8 +53,9 @@
+ void fragment() {
+ 	vec2 p = wpos.xz;
+ 	vec2 uv = p / tile;
+-	vec3 a1 = texture(albedo_tex, uv, MIP_BIAS).rgb;
+-	vec3 a2 = texture(albedo_tex, uv * 0.37 + vec2(0.31, 0.17), MIP_BIAS).rgb;
++	vec4 a1r = texture(albedo_rough_tex, uv, MIP_BIAS);   // a: roughness
++	vec3 a1 = a1r.rgb;
++	vec3 a2 = texture(albedo_rough_tex, uv * 0.37 + vec2(0.31, 0.17), MIP_BIAS).rgb;
+ 	float big = texture(noise_tex, p * 0.02).r;
+ 	float mid = texture(noise_tex, p * 0.15).r;
+ 	vec3 asphalt = mix(a1, a2, 0.4) * darkness * (0.78 + 0.38 * big) * (0.92 + 0.12 * mid);
+@@ -74,7 +74,7 @@
+ 	float oil = smoothstep(0.35, 0.0, abs(lx)) * in_road;
+ 	asphalt *= 1.0 - 0.16 * track - 0.08 * oil * mid;
+ 	// (No crack sealing or painted skid marks: the user read them as a broken road.)
+-	float rough = texture(rough_tex, uv, MIP_BIAS).r * 0.25 + 0.68 - 0.12 * track - 0.06 * patch;
++	float rough = a1r.a * 0.25 + 0.68 - 0.12 * track - 0.06 * patch;
+ 
+ 	// Rumble strips on the shoulders, just outside the edge lines: milled
+ 	// grooves across the asphalt (dark ribs and a ridged normal).
