@@ -1,4 +1,4 @@
-# FLOWLINE optimization roadmap (updated 2026-12-24)
+# FLOWLINE optimization roadmap (updated 2026-12-25)
 
 **Status: stage A (fixes 1 and 2) is implemented on `vehicle-upgrade` and tested on PC and emulator, not yet on a phone: [results](results/A1_A2_STARTUP_2026-12-24.md). Stages B and C are proposals.** `main`, the live game and all car models are unchanged.
 
@@ -70,7 +70,7 @@ A2 should come before any change to automatic quality, because the freeze falsif
 | B3 | **Done** (`68e21eb`): rooms worked out only behind their glass, not skipped by day (they are faintly visible) | About 1% less GPU time in the city on PC, nothing in the countryside: [results](results/ROOMS_2026-12-25.md). Phone effect unknown | Low |
 | B5 | **Done** (`a5c88ed`): headlight sources hidden while dark | 7-9% less GPU time by day on PC with OpenGL, 18-20% on the iPhone type: [results](results/HEADLIGHTS_2026-12-24.md). Phone effect unknown | Low-medium: loading about 0.2 s longer, first launch about 1 s |
 | B4 | **Measured, nothing changed**: cheaper glow | OpenGL offers no cheaper glow. iPhone type: at most 0.7%, visible at night: [results](results/GLOW_2026-12-25.md) | - |
-| Road and building shaders | **Measured, proposed only**: four candidates, none in the game | On PC 1.5-3.2% less GPU time by day for the buildings, 0.3% for the road, same picture: [results](results/SHADERS_2026-12-25.md) | - |
+| Road and building shaders | **Done** (`760b2a5`): night lighting of buildings and hidden lane lines are no longer worked out where nobody sees them. Two further candidates are only proposed | Same picture. On PC 0.6-2.1% less GPU time with OpenGL, 0.7-3.6% on the iPhone type, nothing in the countryside: [results](results/SHADERS_INTEGRATED_2026-12-25.md), [all candidates](results/SHADERS_2026-12-25.md). Phone effect unknown | Low |
 
 ### Stage C: use the GPU less when it is overloaded
 | | Change | Expected benefit | Risk | Look |

@@ -12,21 +12,25 @@ extends Node
 ## Always add --no-autopause. Scene: --play --autopilot --district=city|country
 ## [--cam=cockpit], or --screen=garage
 ##   --mp-mat=road|building   --mp-set=a,b   the candidates to compare
+##   --mp-mat=pair            both shaders at once: --mp-set=pair,night,lines
 ##   --mp-look        compare pictures instead of timing: lights, cameras, places, a tunnel
 ##   --mp-move=M      with --mp-look: drive on in steps of M metres and compare the change
-##                    from picture to picture (flicker)
+##                    from picture to picture (flicker); with --mp-tunnel through its entrance
+##   --mp-lights=a,b  with --mp-look: day, sunset, night, fade10, fade50 (lamps at 10 / 50 %)
 ##   --mp-here        with --mp-look: only the view the game shows (cockpit); add --no-hud to
 ##                    every --mp-look, or messages still fading out count as differences
 ##   --mp-env=night   this light              --mp-tunnel   inside the first tunnel
 ##   --mp-side        look square at the facades            --mp-dense   full traffic
-##   --mp-two         two-way road            --mp-mirror   measure the cockpit's mirror
+##   --mp-two         two-way road            --mp-mirror=N measure the cockpit's mirror, N times as
+##                    wide and high (its real size is too small to time on OpenGL)
 ##   --mp-after=S     freeze after S seconds (default 8)    --mp-blocks=N (default 9)
+##   --mp-own=day,sunset,night,tunnel,mirror-day,mirror-night   time only the shaders this copy
+##                    came with, to compare two builds (start them in turn)
 ##   --mp-out=PREFIX  save the most different pictures      --mp-places=N
 
 var a := {}
 var game: Node
-var mats: Array = []
-var own: Shader
+var mats := {}   ## "road" / "building" -> its materials
 var shaders := {}
 var list: Array = []
 
@@ -51,12 +55,19 @@ func _frames(n: int) -> void:
 		await RenderingServer.frame_post_draw
 
 
-func _code(v: String) -> String:
-	return FileAccess.get_file_as_string("res://variants/%s_%s.gdshader" % [a["mp-mat"], "base" if v == "same" else v]).replace("\r\n", "\n")
+## The version of one shader that belongs to a version name. Pair: both shaders change together.
+func _code(kind: String, v: String) -> String:
+	if v == "same":
+		v = "base"
+	if a["mp-mat"] == "pair" and v in ["pair", "night", "lines"]:
+		var changed := {"building": "night", "road": "lines"}
+		v = changed[kind] if v in ["pair", changed[kind]] else "base"
+	return FileAccess.get_file_as_string("res://variants/%s_%s.gdshader" % [kind, v]).replace("\r\n", "\n")
 
 
 func _make(copies: int) -> void:
-	assert(_code("base") == own.code.replace("\r\n", "\n"), "base is not the game's shader")
+	for kind: String in mats:
+		assert(_code(kind, "base") == mats[kind][0].shader.code.replace("\r\n", "\n"), "base is not the game's shader")
 	var order: Array = []
 	for k in copies:   # mixed order: forwards, backwards, from the middle
 		var l := list.duplicate()
@@ -66,15 +77,20 @@ func _make(copies: int) -> void:
 			l = l.slice(l.size() / 2) + l.slice(0, l.size() / 2)
 		for v in l:
 			order.append("%s%d" % [v, k + 1])
+	if copies == 1:   # never used: the very first version is drawn in another order than all later ones,
+		order.push_front("base0")   # and billboards level with their board then change (see ROOMS report)
 	for i in order.size():
 		var v: String = order[i]
-		shaders[v] = Shader.new()
-		shaders[v].code = _code(v.left(-1)) + "\n// %d\n" % i
+		shaders[v] = {}
+		for kind: String in mats:
+			shaders[v][kind] = Shader.new()
+			shaders[v][kind].code = _code(kind, v.left(-1)) + "\n// %d\n" % i
 
 
 func _use(v: String) -> void:
-	for m in mats:
-		m.shader = shaders[v]
+	for kind: String in mats:
+		for m in mats[kind]:
+			m.shader = shaders[v][kind]
 
 
 func _place(z: float, cam: String) -> void:
@@ -98,8 +114,17 @@ func _place(z: float, cam: String) -> void:
 
 
 ## The light of day, sunset or night with the player's headlights to match, as in the game.
+## "fade10" / "fade50": night with every lamp at 10 / 50 percent.
 func _light(e: String, dark := false) -> void:
+	var part := float(e.trim_prefix("fade")) / 100.0 if e.begins_with("fade") else 1.0
+	if part < 1.0:
+		e = "night"
 	game._set_env(e)
+	if part < 1.0:
+		game.world._bld_mat.set_shader_parameter("night", part)
+		for m in game.world._road_mats:
+			m.set_shader_parameter("lamps", part)
+			m.set_shader_parameter("wetness", part)
 	var on := e == "night" or dark
 	var v: CarVisual = game.player_view
 	v._head_target = 1.0 if on else 0.0
@@ -128,12 +153,18 @@ func _run() -> void:
 	else:
 		await get_tree().create_timer(3.0).timeout
 	game.process_mode = Node.PROCESS_MODE_DISABLED
-	mats = game.world._road_mats if a["mp-mat"] == "road" else [game.world._bld_mat]
-	own = mats[0].shader
+	if a["mp-mat"] != "building":
+		mats["road"] = game.world._road_mats
+	if a["mp-mat"] != "road":
+		mats["building"] = [game.world._bld_mat]
 	for t in ["albedo_rough", "normal_rough"]:   # packed road textures, if this copy has them
-		if a["mp-mat"] == "road" and ResourceLoader.exists("res://assets/env/textures/asphalt_%s.png" % t):
-			for m in mats:
+		if mats.has("road") and ResourceLoader.exists("res://assets/env/textures/asphalt_%s.png" % t):
+			for m in mats["road"]:
 				m.set_shader_parameter(t + "_tex", load("res://assets/env/textures/asphalt_%s.png" % t))
+	if a.has("mp-own"):
+		await _time_own()
+		get_tree().quit()
+		return
 	list = ["base"] + Array(a.get("mp-set", "").split(",", false)) + ["same"]
 	if a.has("mp-two"):
 		game.world.set_two_way(true)
@@ -170,6 +201,14 @@ func _diff(x: Image, y: Image) -> Array:
 	return [most, float(sum) / n, 100.0 * some / n, 100.0 * many / n]
 
 
+## Difference to the nearer of two identical copies of the game's shader. A few billboard
+## pixels depend on the drawing order and flip between copies: they do not count.
+func _nearer(refs: Array, img: Image) -> Array:
+	var d := _diff(refs[0], img)
+	var e := _diff(refs[1], img)
+	return d if d[0] <= e[0] else e
+
+
 func _shot(v: String) -> Image:
 	_use(v + "1")
 	await _frames(3)
@@ -189,10 +228,10 @@ func _look() -> void:
 		return
 	var saved := {}
 	var spots := [["here", 0.0]] if a.has("mp-here") else [["chase", 0.0], ["low", -20.0], ["35", -40.0], ["-90", -60.0], ["90", -80.0], ["tunnel", 0.0]]
-	for e in ["day", "sunset", "night"]:
+	for e in Array(a.get("mp-lights", "day,sunset,night").split(",")):
 		for spot in spots:
 			var inside: bool = spot[0] == "tunnel"
-			if inside and a["mp-mat"] == "building":
+			if inside and not mats.has("road"):
 				continue
 			var worst := {}
 			for i in int(a.get("mp-places", "3")):
@@ -201,9 +240,10 @@ func _look() -> void:
 				_light(e, inside)
 				await _frames(60 if i == 0 else 4)   # sky reflections settle after a change of light
 				var ref := await _shot("base")
+				var ref2 := await _shot("same")
 				for v in others:
 					var img := await _shot(v)
-					var d := _diff(ref, img)
+					var d := _diff(ref, img) if v == "same" else _nearer([ref, ref2], img)
 					var w: Array = worst.get(v, [0, 0.0, 0.0, 0.0])
 					worst[v] = range(4).map(func(k): return maxf(w[k], d[k]))
 					if a.has("mp-out") and d[0] > saved.get(v, 0):
@@ -217,19 +257,21 @@ func _look() -> void:
 
 
 func _move(start: float, others: Array) -> void:
+	var entrance := _tunnel_z() + 60.0 if a.has("mp-tunnel") else 0.0
 	for e in ["day", "night"]:
 		var last := {}
 		var jump := {}
 		var gap := {}
 		for i in 30:
-			_place(start - i * float(a["mp-move"]), a.get("mp-side", "chase"))
-			_light(e)
+			var z := start if not a.has("mp-tunnel") else entrance + 25.0
+			_place(z - i * float(a["mp-move"]), a.get("mp-side", "chase"))
+			_light(e, a.has("mp-tunnel"))
 			await _frames(60 if i == 0 else 2)
 			var now := {}
-			for v in ["base"] + others:
+			for v in ["base", "same"] + others.filter(func(v): return v != "same"):
 				now[v] = await _shot(v)
 				if v != "base":
-					var d := _diff(now["base"], now[v])
+					var d := _diff(now["base"], now[v]) if v == "same" else _nearer([now["base"], now["same"]], now[v])
 					var w: Array = gap.get(v, [0, 0.0])
 					gap[v] = [maxi(w[0], d[0]), snappedf(maxf(w[1], d[3]), 0.0001)]
 				if last.has(v):
@@ -239,6 +281,41 @@ func _move(start: float, others: Array) -> void:
 
 
 # ---------------------------------------------------------------- timing
+
+## Only the shaders this copy of the game came with, untouched: for comparing two builds.
+## No shader is exchanged here, so nothing depends on which version was made or used first.
+func _time_own() -> void:
+	for e: String in str(a["mp-own"]).split(","):
+		var vp: Viewport = get_viewport()
+		if e == "tunnel":
+			_place(_tunnel_z(), "chase")
+			_light("day", true)
+		else:
+			_light(e.trim_prefix("mirror-"))
+		if e.begins_with("mirror-"):   # the cockpit mirror, six times as large, every frame
+			vp = game.cockpit._mirror_vp
+			if (vp as SubViewport).render_target_update_mode != SubViewport.UPDATE_ALWAYS:
+				(vp as SubViewport).size *= 6
+				(vp as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		var rid := vp.get_viewport_rid()
+		RenderingServer.viewport_set_measure_render_time(rid, true)
+		await _frames(600)
+		var t := [[], [], []]
+		var last := Time.get_ticks_usec()
+		for i in 1500:
+			await RenderingServer.frame_post_draw
+			var now := Time.get_ticks_usec()
+			t[0].append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
+			t[1].append(RenderingServer.viewport_get_measured_render_time_cpu(rid))
+			t[2].append((now - last) / 1000.0)
+			last = now
+		var out := ""
+		for l: Array in t:
+			l.sort()
+			out += " %.4f/%.4f/%.4f |" % [l[750], l[1425], l[1485]]
+		print("OWN %s | p50/p95/p99 gpu, render cpu, frame:%s %d draws, road z %.3f" % [e, out,
+				vp.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME), game.player_root.position.z])
+
 
 func _time() -> void:
 	if a.has("mp-side"):
@@ -250,6 +327,7 @@ func _time() -> void:
 	var vp: Viewport = get_viewport()
 	if a.has("mp-mirror"):
 		vp = game.cockpit._mirror_vp
+		(vp as SubViewport).size *= int(a["mp-mirror"])
 		(vp as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	var rid := vp.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(rid, true)
